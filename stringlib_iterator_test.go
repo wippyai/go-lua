@@ -29,6 +29,17 @@ func TestStringGmatchIterator(t *testing.T) {
 			end
 			assert(count == 1 and select("#", it()) == 0)
 		`},
+		{"independent cursors can interleave", `
+			local a = string.gmatch("x1 y2", "()(%a)(%d)")
+			local b = string.gmatch("z3", "()(%a)(%d)")
+			local pos, name, digit = a()
+			assert(pos == 1 and name == "x" and digit == "1")
+			pos, name, digit = b()
+			assert(pos == 1 and name == "z" and digit == "3")
+			pos, name, digit = a()
+			assert(pos == 4 and name == "y" and digit == "2")
+			assert(select("#", a()) == 0 and select("#", b()) == 0)
+		`},
 		{"empty matches advance past the previous end", `
 			local m = {}
 			for s in string.gmatch("abc", "a*") do m[#m + 1] = s end

@@ -968,6 +968,62 @@ func (v *vm) matchBackref(index, sourcePos int) (bool, int) {
 	return true, sourcePos + len(capture)
 }
 
+// searchCursor keeps the empty-match and anchoring rules identical for
+// callers collecting all matches and callers advancing one match at a time.
+type searchCursor struct {
+	pos, lastEnd int
+	mustHead     bool
+}
+
+func (c *searchCursor) advance(v *vm, md *MatchData) (bool, error) {
+	v.matchData = md
+	for c.pos <= len(v.src) {
+		md.captures = md.captures[:0]
+		ok, end, err := v.run(0, c.pos)
+		c.pos++
+		if err != nil || c.mustHead {
+			c.pos = len(v.src) + 1
+		}
+		if err != nil {
+			return false, err
+		}
+		if ok && end != c.lastEnd {
+			c.lastEnd = end
+			if c.pos < end {
+				c.pos = end
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// NewIterator compiles a pattern and returns a function that advances through
+// src. Its capture positions are valid until the next call. A nil match ends
+// the iteration. The caller must keep src read-only during iteration.
+func NewIterator(pattern string, src []byte, offset int) (func() (*MatchData, error), error) {
+	insts, pat, err := getCompiledPattern(pattern)
+	if err != nil {
+		return nil, err
+	}
+	cursor := searchCursor{pos: max(offset, 0), lastEnd: -1, mustHead: pat.mustHead}
+	v := vm{src: src, insts: insts, backtrackLimit: backtrackBudget(len(src))}
+	md := MatchData{captures: make([]uint32, 0, calcMaxCaptureSlot(insts))}
+	return func() (*MatchData, error) {
+		if v.insts == nil {
+			return nil, nil
+		}
+		ok, err := cursor.advance(&v, &md)
+		if !ok || cursor.pos > len(v.src) || cursor.lastEnd == len(v.src) {
+			v = vm{}
+		}
+		if !ok {
+			return nil, err
+		}
+		return &md, nil
+	}, nil
+}
+
 // Find searches for pattern matches in src starting at offset.
 // Returns up to limit matches (-1 for unlimited).
 func Find(pattern string, src []byte, offset, limit int) ([]*MatchData, error) {
@@ -981,37 +1037,25 @@ func Find(pattern string, src []byte, offset, limit int) ([]*MatchData, error) {
 	if limit > 0 {
 		matches = make([]*MatchData, 0, limit)
 	}
-
 	v := newVM(src, insts)
 	defer v.release()
 
-	lastEnd := -1
-	for sourcePos := offset; sourcePos <= len(src); {
+	cursor := searchCursor{pos: max(offset, 0), lastEnd: -1, mustHead: pat.mustHead}
+	for cursor.pos <= len(src) {
 		md := newMatchData(capSize)
-		v.matchData = md
-		ok, newPos, err := v.run(0, sourcePos)
-		if err != nil {
+		ok, err := cursor.advance(v, md)
+		if !ok {
 			md.release()
-			for _, m := range matches {
-				m.release()
+			if err != nil {
+				for _, m := range matches {
+					m.release()
+				}
+				return nil, err
 			}
-			return nil, err
+			break
 		}
-		sourcePos++
-		// Skip an empty match at the end of the last accepted match.
-		if ok && newPos != lastEnd {
-			lastEnd = newPos
-			if sourcePos < newPos {
-				sourcePos = newPos
-			}
-			matches = append(matches, md)
-			if len(matches) == limit {
-				break
-			}
-		} else {
-			md.release()
-		}
-		if pat.mustHead {
+		matches = append(matches, md)
+		if len(matches) == limit || cursor.lastEnd == len(src) {
 			break
 		}
 	}

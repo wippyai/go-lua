@@ -289,21 +289,25 @@ func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) st
 }
 
 type strMatchData struct {
-	str     string
-	matches []*pm.MatchData
+	str       string
+	nextMatch func() (*pm.MatchData, error)
 }
 
 func (md *strMatchData) next(L *LState) int {
-	if len(md.matches) == 0 {
+	if md.nextMatch == nil {
 		return 0
 	}
 	str := md.str
-	match := md.matches[0]
-	md.matches[0] = nil
-	md.matches = md.matches[1:]
-	if len(md.matches) == 0 {
+	match, err := md.nextMatch()
+	if match == nil || match.Capture(1) == len(str) {
+		md.nextMatch = nil
 		md.str = ""
-		md.matches = nil
+	}
+	if err != nil {
+		L.RaiseError(err.Error())
+	}
+	if match == nil {
+		return 0
 	}
 	if match.CaptureLength() == 2 {
 		L.Push(LString(str[match.Capture(0):match.Capture(1)]))
@@ -327,15 +331,11 @@ func strGmatch(L *LState) int {
 	if strings.HasPrefix(pattern, "^") {
 		pattern = "%" + pattern
 	}
-	mds, err := pm.Find(pattern, unsafeFastStringToReadOnlyBytes(str), 0, -1)
+	nextMatch, err := pm.NewIterator(pattern, unsafeFastStringToReadOnlyBytes(str), 0)
 	if err != nil {
 		L.RaiseError(err.Error())
 	}
-	if len(mds) == 0 {
-		L.Push(L.NewFunction(func(*LState) int { return 0 }))
-		return 1
-	}
-	md := &strMatchData{str: str, matches: mds}
+	md := &strMatchData{str: str, nextMatch: nextMatch}
 	L.Push(L.NewFunction(md.next))
 	return 1
 }
