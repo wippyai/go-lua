@@ -32,7 +32,7 @@ var strFuncs = map[string]LGoFunc{
 
 func OpenString(L *LState) int {
 	mod := L.RegisterGoModule(StringLibName, strFuncs).(*LTable)
-	gmatch := L.NewClosure(strGmatch, L.NewFunction(strGmatchIter))
+	gmatch := LGoFunc(strGmatch)
 	mod.RawSetString("gmatch", gmatch)
 	mod.RawSetString("gfind", gmatch)
 	mod.RawSetString("__index", mod)
@@ -290,21 +290,22 @@ func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) st
 
 type strMatchData struct {
 	str     string
-	pos     int
 	matches []*pm.MatchData
 }
 
 func strGmatchIter(L *LState) int {
-	md := L.CheckUserData(1).Value.(*strMatchData)
-	str := md.str
-	matches := md.matches
-	idx := md.pos
-	md.pos++
-	if idx == len(matches) {
+	md := L.Get(UpvalueIndex(1)).(*LUserData).Value.(*strMatchData)
+	if len(md.matches) == 0 {
 		return 0
 	}
-	L.Push(L.Get(1))
-	match := matches[idx]
+	str := md.str
+	match := md.matches[0]
+	md.matches[0] = nil
+	md.matches = md.matches[1:]
+	if len(md.matches) == 0 {
+		md.str = ""
+		md.matches = nil
+	}
 	if match.CaptureLength() == 2 {
 		L.Push(LString(str[match.Capture(0):match.Capture(1)]))
 		return 1
@@ -323,15 +324,18 @@ func strGmatchIter(L *LState) int {
 func strGmatch(L *LState) int {
 	str := L.CheckString(1)
 	pattern := L.CheckString(2)
+	// Unlike find and match, gmatch treats an initial caret literally.
+	if strings.HasPrefix(pattern, "^") {
+		pattern = "%" + pattern
+	}
 	mds, err := pm.Find(pattern, []byte(str), 0, -1)
 	if err != nil {
 		L.RaiseError(err.Error())
 	}
-	L.Push(L.Get(UpvalueIndex(1)))
 	ud := L.NewUserData()
-	ud.Value = &strMatchData{str, 0, mds}
-	L.Push(ud)
-	return 2
+	ud.Value = &strMatchData{str: str, matches: mds}
+	L.Push(L.NewClosure(strGmatchIter, ud))
+	return 1
 }
 
 func strLen(L *LState) int {

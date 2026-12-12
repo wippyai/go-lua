@@ -40,9 +40,10 @@ local s = string.rep("a", 15)
 local p = "^" .. string.rep("a*", 10) .. string.rep("a", 15) .. "$"
 `
 	cases := map[string]string{
-		"find":   `return string.find(s, p)`,
-		"match":  `return string.match(s, p)`,
-		"gmatch": `for m in string.gmatch(s, p) do return m end`,
+		"find":  `return string.find(s, p)`,
+		"match": `return string.match(s, p)`,
+		// gmatch treats the leading caret literally. Start with the first repetition.
+		"gmatch": `for m in string.gmatch(s, string.sub(p, 2)) do return m end`,
 		"gsub":   `return string.gsub(s, p, "x")`,
 	}
 	for name, body := range cases {
