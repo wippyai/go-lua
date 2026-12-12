@@ -73,7 +73,12 @@ func mathAsin(L *LState) int {
 }
 
 func mathAtan(L *LState) int {
-	L.Push(LNumber(math.Atan(float64(L.CheckNumber(1)))))
+	y := float64(L.CheckNumber(1))
+	if L.Get(2) == LNil {
+		L.Push(LNumber(math.Atan(y)))
+	} else {
+		L.Push(LNumber(math.Atan2(y, float64(L.CheckNumber(2)))))
+	}
 	return 1
 }
 
@@ -151,7 +156,22 @@ func mathLdexp(L *LState) int {
 }
 
 func mathLog(L *LState) int {
-	L.Push(LNumber(math.Log(float64(L.CheckNumber(1)))))
+	x := float64(L.CheckNumber(1))
+	var result float64
+	if L.Get(2) == LNil {
+		result = math.Log(x)
+	} else {
+		base := float64(L.CheckNumber(2))
+		switch base {
+		case 2:
+			result = math.Log2(x)
+		case 10:
+			result = math.Log10(x)
+		default:
+			result = math.Log(x) / math.Log(base)
+		}
+	}
+	L.Push(LNumber(result))
 	return 1
 }
 
