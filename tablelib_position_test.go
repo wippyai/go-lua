@@ -68,3 +68,27 @@ func TestTableSequencePositionsRespectFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func BenchmarkRemoveAfterClearingTail(b *testing.B) {
+	l := NewState()
+	defer l.Close()
+	if err := l.DoString(`
+		items = {}
+		for i = 1, 4096 do items[i] = i end
+		for i = 2, 4096 do items[i] = nil end
+	`); err != nil {
+		b.Fatal(err)
+	}
+	remove, err := l.LoadString("return table.remove(items, 2)")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		l.Push(remove)
+		if err := l.PCall(0, 0, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
