@@ -43,41 +43,46 @@ func OpenString(L *LState) int {
 
 func strByte(L *LState) int {
 	str := L.CheckString(1)
-	start := L.OptInt(2, 1) - 1
-	end := L.OptInt(3, -1)
-	l := len(str)
+	start := LInteger(1)
+	if L.Get(2) != LNil {
+		start = checkInteger(L, 2)
+	}
+	// The default end is the original start, before relative indexing and clipping.
+	end := start
+	if L.Get(3) != LNil {
+		end = checkInteger(L, 3)
+	}
+	n := LInteger(len(str))
 	if start < 0 {
-		start = l + start + 1
+		start += n + 1
 	}
 	if end < 0 {
-		end = l + end + 1
+		end += n + 1
 	}
-
-	if L.GetTop() == 2 {
-		if start < 0 || start >= l {
-			return 0
-		}
-		L.Push(LInteger(str[start]))
-		return 1
+	if start < 1 {
+		start = 1
 	}
-
-	start = intMax(start, 0)
-	end = intMin(end, l)
-	if end < 0 || end <= start || start >= l {
+	if end > n {
+		end = n
+	}
+	if start > end {
 		return 0
 	}
-
-	for i := start; i < end; i++ {
+	for i := start - 1; i < end; i++ {
 		L.Push(LInteger(str[i]))
 	}
-	return end - start
+	return int(end - start + 1)
 }
 
 func strChar(L *LState) int {
 	top := L.GetTop()
 	bytes := make([]byte, L.GetTop())
 	for i := 1; i <= top; i++ {
-		bytes[i-1] = uint8(L.CheckInt(i))
+		v := checkInteger(L, i)
+		if v < 0 || v > 255 {
+			L.ArgError(i, "value out of range")
+		}
+		bytes[i-1] = byte(v)
 	}
 	L.Push(LString(bytes))
 	return 1
