@@ -141,6 +141,10 @@ func strFind(L *LState) int {
 
 func strGsub(L *LState) int {
 	str := L.CheckString(1)
+	// The no-replacement paths return slot one, which may have been a number.
+	if _, ok := L.Get(1).(LString); !ok {
+		L.Replace(1, LString(str))
+	}
 	pat := L.CheckString(2)
 	L.CheckTypes(3, LTString, LTNumber, LTInteger, LTTable, LTFunction)
 	repl := L.CheckAny(3)
@@ -223,10 +227,17 @@ func strGsubDoReplace(str string, info []replaceInfo) string {
 }
 
 func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	var out strings.Builder
+	offset := 0
+	literal := !strings.Contains(repl, "%")
 	for _, match := range matches {
 		start, end := match.Capture(0), match.Capture(1)
-		var out strings.Builder
+		out.WriteString(str[offset:start])
+		offset = end
+		if literal {
+			out.WriteString(repl)
+			continue
+		}
 		for i := 0; i < len(repl); i++ {
 			if repl[i] != '%' {
 				out.WriteByte(repl[i])
@@ -242,10 +253,10 @@ func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) str
 				L.RaiseError("invalid use of '%%' in replacement string")
 			}
 		}
-		infoList = append(infoList, replaceInfo{[]int{start, end}, out.String()})
 	}
 
-	return strGsubDoReplace(str, infoList)
+	out.WriteString(str[offset:])
+	return out.String()
 }
 
 func replacementText(L *LState, v LValue) string {

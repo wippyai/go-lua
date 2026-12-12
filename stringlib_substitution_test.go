@@ -4,6 +4,12 @@ import "testing"
 
 func TestGsubLuaContract(t *testing.T) {
 	for _, tc := range []struct{ name, source string }{
+		{"numeric subjects return strings without replacements", `
+			for _, limit in ipairs({0, -1, 1}) do
+				local s, n = string.gsub(123, "x", "y", limit)
+				assert(s == "123" and n == 0)
+			end
+		`},
 		{"explicit limits", `
 			local calls = 0
 			local function change() calls = calls + 1 return "X" end
