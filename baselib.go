@@ -373,18 +373,14 @@ func baseUnpack(L *LState) int {
 	return ret
 }
 
-// xpcallContinuation is called after yield resumes inside xpcall.
-func xpcallContinuation(L *LState, ctx interface{}, _ ResumeState) int {
-	// ctx contains the top value before the call
-	top := ctx.(int)
-	// Results are on stack. Just prepend true.
-	L.Insert(LTrue, top+1)
-	return L.GetTop() - top
-}
-
 func baseXPCall(L *LState) int {
-	fn := L.CheckFunction(1)
-	errfunc := L.CheckFunction(2)
+	L.CheckType(1, LTFunction)
+	var errfunc *LFunction
+	if handler, ok := L.Get(2).(LGoFunc); ok {
+		errfunc = L.NewFunction(LGFunction(handler))
+	} else {
+		errfunc = L.CheckFunction(2)
+	}
 	protectedFrame := L.currentFrame
 
 	// Mark the xpcall frame as protected. handleProtectedError (in threadRun)
@@ -395,10 +391,12 @@ func baseXPCall(L *LState) int {
 	protectedFrame.Protected = true
 	L.setFrameExt(protectedFrame).ErrFunc = errfunc
 
-	top := L.GetTop()
+	// Keep the same protected call layout as pcall, including across yields.
+	// The handler is retained on the frame instead of in the argument list.
+	L.Remove(2)
+	nargs := L.GetTop() - 1
 	sp := L.stack.Sp()
-	L.Push(fn)
-	base := L.reg.Top() - 1 // nargs == 0 for xpcall's protected call
+	base := L.reg.Top() - nargs - 1
 
 	var errValue LValue
 	func() {
@@ -407,7 +405,7 @@ func baseXPCall(L *LState) int {
 				errValue = errorObjectFromRecover(rcv)
 			}
 		}()
-		L.CallK(0, MultRet, xpcallContinuation, top)
+		L.CallK(nargs, MultRet, pcallContinuation, nil)
 	}()
 
 	// Check for yield before any cleanup.
@@ -434,8 +432,8 @@ func baseXPCall(L *LState) int {
 
 	protectedFrame.Protected = false
 	L.clearFrameExt(protectedFrame)
-	L.Insert(LTrue, top+1)
-	return L.GetTop() - top
+	L.Insert(LTrue, 1)
+	return L.GetTop()
 }
 
 // errorObjectFromRecover extracts the Lua value carried by a recovered panic.

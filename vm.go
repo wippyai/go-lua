@@ -2655,6 +2655,12 @@ func handleYieldContinuation(L *LState, cf *callFrame, inst uint32) {
 }
 
 func callGFunction(L *LState, tailcall bool) bool {
+	// Collapse the caller while the Go callee is still the top frame. A
+	// protected callback may yield with additional Lua frames on the stack.
+	if tailcall && L.Parent != nil {
+		tailcall = false
+		L.currentFrame = L.removeCallerFrame()
+	}
 	frame := L.currentFrame
 	var gfnret int
 
@@ -2674,7 +2680,6 @@ func callGFunction(L *LState, tailcall bool) bool {
 	if tailcall {
 		L.currentFrame = L.removeCallerFrame()
 	}
-
 	if gfnret < 0 {
 		// Only call switchToParentThread for the first yield in the chain.
 		// Subsequent Go functions returning -1 (pcall, xpcall, coResume) detect
