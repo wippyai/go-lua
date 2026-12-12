@@ -11,6 +11,20 @@ import (
 	"github.com/wippyai/go-lua/pm"
 )
 
+type replaceInfo struct {
+	Indicies []int
+	String   string
+}
+
+// Exercise the production output builder independently of the pattern matcher.
+func renderGsubRanges(str string, ranges []replaceInfo) string {
+	result := gsubResult{source: str}
+	for _, r := range ranges {
+		result.replace(r.Indicies[0], r.Indicies[1], r.String)
+	}
+	return result.finish()
+}
+
 func denseGsubInput(matches int) (string, []replaceInfo) {
 	const segment = "abcdefghi\n"
 	str := strings.Repeat(segment, matches)
@@ -25,7 +39,7 @@ func denseGsubInput(matches int) (string, []replaceInfo) {
 func TestGsubReplacementLinear(t *testing.T) {
 	str, info := denseGsubInput(100_000) // 1 MB source, 100,000 matches.
 	start := time.Now()
-	got := strGsubDoReplace(str, info)
+	got := renderGsubRanges(str, info)
 	elapsed := time.Since(start)
 	if want := strings.Repeat("abcdefghi\\n", 100_000); got != want {
 		t.Fatal("incorrect dense replacement result")
@@ -42,7 +56,7 @@ func BenchmarkGsubDenseReplacement(b *testing.B) {
 			b.SetBytes(int64(len(str)))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_ = strGsubDoReplace(str, info)
+				_ = renderGsubRanges(str, info)
 			}
 		})
 	}
@@ -358,5 +372,31 @@ func TestGsubCallbackResults(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkGsubDynamicReplacement(b *testing.B) {
+	for _, tc := range []struct{ name, replacement string }{
+		{"table", "{a = 'x'}"},
+		{"keep_matches", "{}"},
+		{"callback", "function() return 'x' end"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			L := NewState()
+			defer L.Close()
+			L.SetGlobal("subject", LString(strings.Repeat("aba ", 256)))
+			if err := L.DoString("local r = " + tc.replacement + "; return function() return string.gsub(subject, 'a', r) end"); err != nil {
+				b.Fatal(err)
+			}
+			call := P{Fn: L.Get(-1), NRet: 0, Protect: true}
+			L.Pop(1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := L.CallByParam(call); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

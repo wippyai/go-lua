@@ -184,11 +184,6 @@ func strGsub(L *LState) int {
 	return 2
 }
 
-type replaceInfo struct {
-	Indicies []int
-	String   string
-}
-
 func checkCaptureIndex(L *LState, m *pm.MatchData, idx int) {
 	if idx <= 2 {
 		return
@@ -210,20 +205,31 @@ func capturedString(L *LState, m *pm.MatchData, str string, idx int) string {
 
 }
 
-func strGsubDoReplace(str string, info []replaceInfo) string {
-	if len(info) == 0 {
-		return str
+// Dynamic replacements can keep a match by returning nil or false. Copy the
+// source only after the first replacement, including empty replacements.
+type gsubResult struct {
+	source  string
+	out     strings.Builder
+	offset  int
+	changed bool
+}
+
+func (r *gsubResult) replace(start, end int, text string) {
+	if !r.changed {
+		r.out.Grow(len(r.source))
+		r.changed = true
 	}
-	var buf strings.Builder
-	buf.Grow(len(str))
-	offset := 0
-	for _, replace := range info {
-		buf.WriteString(str[offset:replace.Indicies[0]])
-		buf.WriteString(replace.String)
-		offset = replace.Indicies[1]
+	r.out.WriteString(r.source[r.offset:start])
+	r.out.WriteString(text)
+	r.offset = end
+}
+
+func (r *gsubResult) finish() string {
+	if !r.changed {
+		return r.source
 	}
-	buf.WriteString(str[offset:])
-	return buf.String()
+	r.out.WriteString(r.source[r.offset:])
+	return r.out.String()
 }
 
 func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) string {
@@ -270,7 +276,7 @@ func replacementText(L *LState, v LValue) string {
 }
 
 func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	result := gsubResult{source: str}
 	for _, match := range matches {
 		idx := 0
 		if match.CaptureLength() > 2 { // has captures
@@ -283,14 +289,14 @@ func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) 
 			value = L.GetField(repl, str[match.Capture(idx):match.Capture(idx+1)])
 		}
 		if !LVIsFalse(value) {
-			infoList = append(infoList, replaceInfo{[]int{match.Capture(0), match.Capture(1)}, replacementText(L, value)})
+			result.replace(match.Capture(0), match.Capture(1), replacementText(L, value))
 		}
 	}
-	return strGsubDoReplace(str, infoList)
+	return result.finish()
 }
 
 func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	result := gsubResult{source: str}
 	for _, match := range matches {
 		start, end := match.Capture(0), match.Capture(1)
 		L.Push(repl)
@@ -311,10 +317,10 @@ func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) st
 		L.Call(nargs, 1)
 		ret := L.reg.Pop()
 		if !LVIsFalse(ret) {
-			infoList = append(infoList, replaceInfo{[]int{start, end}, replacementText(L, ret)})
+			result.replace(start, end, replacementText(L, ret))
 		}
 	}
-	return strGsubDoReplace(str, infoList)
+	return result.finish()
 }
 
 type strMatchData struct {
