@@ -1755,15 +1755,8 @@ func mainLoopWithContext(L *LState, baseframe *callFrame) {
 					return
 				}
 				// If tail call returned to a Go frame, check for continuation (e.g. pcall)
-				if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-					ext := L.getFrameExt(L.currentFrame)
-					if ext != nil && ext.Continuation != nil {
-						if callGFunction(L, false) {
-							return
-						}
-					} else {
-						return
-					}
+				if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+					return
 				}
 			} else {
 				base := cf.Base
@@ -2135,16 +2128,8 @@ func mainLoopWithContext(L *LState, baseframe *callFrame) {
 				return
 			}
 			// Check if returning to a Go function
-			if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-				// If it has a continuation, call it to handle the return
-				ext := L.getFrameExt(L.currentFrame)
-				if ext != nil && ext.Continuation != nil {
-					if callGFunction(L, false) {
-						return
-					}
-				} else {
-					return
-				}
+			if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+				return
 			}
 
 		case OP_FORLOOP:
@@ -2597,15 +2582,8 @@ func returnFromTailcall(L *LState, baseframe *callFrame, cf *callFrame, RA int, 
 	if islast || L.currentFrame == nil {
 		return true
 	}
-	if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-		ext := L.getFrameExt(L.currentFrame)
-		if ext != nil && ext.Continuation != nil {
-			if callGFunction(L, false) {
-				return true
-			}
-		} else {
-			return true
-		}
+	if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+		return true
 	}
 
 	return false
@@ -2667,7 +2645,35 @@ func handleYieldContinuation(L *LState, cf *callFrame, inst uint32) {
 	}
 }
 
+func (frame *callFrame) isGo() bool {
+	return frame.GoFunc != nil || (frame.Fn != nil && frame.Fn.IsG)
+}
+
+// finishGoContinuations resumes each native caller suspended by CallK. A
+// frame without a continuation still has a Go caller waiting on this loop.
+func finishGoContinuations(L *LState, baseframe *callFrame) bool {
+	for {
+		frame := L.currentFrame
+		ext := L.getFrameExt(frame)
+		if ext == nil || ext.Continuation == nil {
+			return true
+		}
+		if callGFunction(L, false) || frame == baseframe || L.currentFrame == nil {
+			return true
+		}
+		if !L.currentFrame.isGo() {
+			return false
+		}
+	}
+}
+
 func callGFunction(L *LState, tailcall bool) bool {
+	// Collapse the caller while the Go callee is still the top frame. A
+	// protected callback may yield with additional Lua frames on the stack.
+	if tailcall && L.Parent != nil {
+		tailcall = false
+		L.currentFrame = L.removeCallerFrame()
+	}
 	frame := L.currentFrame
 	var gfnret int
 
@@ -2687,7 +2693,6 @@ func callGFunction(L *LState, tailcall bool) bool {
 	if tailcall {
 		L.currentFrame = L.removeCallerFrame()
 	}
-
 	if gfnret < 0 {
 		// Only call switchToParentThread for the first yield in the chain.
 		// Subsequent Go functions returning -1 (pcall, xpcall, coResume) detect
@@ -2858,14 +2863,23 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 		}
 		if frame.Protected {
 			// Capture frame values before popping (frame memory may be reused after pop)
-			returnBase := frame.ReturnBase
+			returnBase, nret := int(frame.ReturnBase), int(frame.NRet)
 			L.closeUpvalues(int(frame.LocalBase))
 			var errFunc *LFunction
 			if ext := L.getFrameExt(frame); ext != nil {
 				errFunc = ext.ErrFunc
 			}
 
-			L.unwindCallFrames(i)
+			// A protected tail call can be the coroutine's only remaining
+			// frame. Keep it for the final transfer to the resumer.
+			root := i == 0 && L.Parent != nil
+			if root {
+				L.unwindCallFrames(1)
+				frame.Protected = false
+				L.clearFrameExt(frame)
+			} else {
+				L.unwindCallFrames(i)
+			}
 
 			// Call error handler if present (xpcall)
 			if errFunc != nil {
@@ -2875,6 +2889,8 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 				if err == nil {
 					errValue = L.Get(-1)
 					L.Pop(1)
+				} else if handlerErr, ok := err.(*ApiError); ok {
+					errValue = handlerErr.Object
 				}
 			}
 
@@ -2883,9 +2899,22 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 				SetErrorMetatable(L, e)
 			}
 
-			// Set up return values: false, error_message
-			L.reg.Set(int(returnBase), LFalse)
-			L.reg.Set(int(returnBase)+1, errValue)
+			if root {
+				L.SetTop(0)
+				L.Push(LFalse)
+				L.Push(errValue)
+				switchToParentThread(L, 2, false, true)
+				return true
+			}
+
+			// Discard the failed callback's registers before resuming the
+			// caller. A multret continuation consumes everything up to Top.
+			L.reg.SetTop(returnBase)
+			L.Push(LFalse)
+			L.Push(errValue)
+			if nret != MultRet {
+				L.reg.SetTop(returnBase + nret)
+			}
 
 			return true
 		}
