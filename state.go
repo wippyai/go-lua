@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -1745,14 +1744,16 @@ func (ls *LState) GetTable(obj LValue, key LValue) LValue {
 }
 
 func (ls *LState) RawSet(tb *LTable, key LValue, value LValue) {
-	if n, ok := key.(LNumber); ok && math.IsNaN(float64(n)) {
-		ls.RaiseError("table index is NaN")
-	} else if key == LNil {
-		ls.RaiseError("table index is nil")
+	if !tb.rawSet(key, value, true) {
+		ls.raiseTableWriteError(key)
 	}
-	if !tb.RawSet(key, value) {
-		ls.RaiseError("attempt to modify Immutable table")
+}
+
+func (ls *LState) raiseTableWriteError(key LValue) {
+	if reason := invalidTableKey(key); reason != "" {
+		ls.RaiseError("%s", reason)
 	}
+	ls.RaiseError("attempt to modify Immutable table")
 }
 
 func (ls *LState) RawSetInt(tb *LTable, key int, value LValue) {

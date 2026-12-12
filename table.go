@@ -1,6 +1,9 @@
 package lua
 
-import "reflect"
+import (
+	"math"
+	"reflect"
+)
 
 const defaultArrayCap = 32
 const defaultHashCap = 32
@@ -370,6 +373,12 @@ func (tb *LTable) removeMutable(pos, larray int) LValue {
 // It is recommended to use `RawSetString` or `RawSetInt` for performance
 // if you already know the given LValue is a string or number.
 func (tb *LTable) RawSet(key LValue, value LValue) bool {
+	return tb.rawSet(key, value, false)
+}
+
+// Lua validates keys when a write reaches storage. Direct Go table access
+// keeps its existing contract. Array slots and strings are always valid keys.
+func (tb *LTable) rawSet(key, value LValue, checkKey bool) bool {
 	if tb.Immutable {
 		return false
 	}
@@ -409,7 +418,20 @@ func (tb *LTable) RawSet(key LValue, value LValue) bool {
 		return tb.RawSetString(string(v), value)
 	}
 
+	if checkKey && invalidTableKey(key) != "" {
+		return false
+	}
 	return tb.RawSetH(key, value)
+}
+
+func invalidTableKey(key LValue) string {
+	if key == LNil {
+		return "table index is nil"
+	}
+	if n, ok := key.(LNumber); ok && math.IsNaN(float64(n)) {
+		return "table index is NaN"
+	}
+	return ""
 }
 
 // RawSetInt sets a given LValue at a position `key` without the __newindex metamethod.
