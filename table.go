@@ -285,7 +285,10 @@ func (tb *LTable) Insert(i int, value LValue) bool {
 	if tb.Immutable {
 		return false
 	}
-	length := tb.Len()
+	return tb.insertMutable(i, value, tb.Len())
+}
+
+func (tb *LTable) insertMutable(i int, value LValue, length int) bool {
 	if i > length {
 		return tb.RawSetInt(i, value)
 	}
@@ -336,19 +339,19 @@ func (tb *LTable) Remove(pos int) (LValue, bool) {
 	if tb.Immutable {
 		return LNil, false
 	}
-	if tb.Array == nil {
-		return LNil, true
-	}
-	larray := tb.Len()
+	return tb.removeMutable(pos, tb.Len()), true
+}
+
+func (tb *LTable) removeMutable(pos, larray int) LValue {
 	if larray == 0 {
-		return LNil, true
+		return LNil
 	}
 	i := pos - 1
 	oldval := LNil
 	switch {
 	case i >= larray:
 		// nothing to do
-		return oldval, true
+		return oldval
 	case i == larray-1 || i < 0:
 		oldval = tb.Array[larray-1]
 		tb.Array[larray-1] = LNil
@@ -360,7 +363,7 @@ func (tb *LTable) Remove(pos int) (LValue, bool) {
 		tb.Array = tb.Array[:larray-1]
 	}
 	tb.forgetDeletedArrayKey(larray)
-	return oldval, true
+	return oldval
 }
 
 // RawSet sets a given LValue to a given index without the __newindex metamethod.
