@@ -679,7 +679,7 @@ func (ls *LState) frameFuncName(fr *callFrame) (string, bool) {
 	if frame == nil {
 		// A failed wrapped coroutine keeps its frames for debug inspection
 		// after releasing its parent. Its root still belongs to the coroutine.
-		if ls.Parent == nil && !(ls.wrapped && ls.Dead) {
+		if ls.Parent == nil && (!ls.wrapped || !ls.Dead) {
 			return "main chunk", true
 		}
 		return "corountine", true
