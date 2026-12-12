@@ -677,7 +677,9 @@ func (ls *LState) rawFrameFuncName(fr *callFrame) string {
 func (ls *LState) frameFuncName(fr *callFrame) (string, bool) {
 	frame := ls.stack.ParentOf(fr)
 	if frame == nil {
-		if ls.Parent == nil {
+		// A failed wrapped coroutine keeps its frames for debug inspection
+		// after releasing its parent. Its root still belongs to the coroutine.
+		if ls.Parent == nil && !(ls.wrapped && ls.Dead) {
 			return "main chunk", true
 		}
 		return "corountine", true

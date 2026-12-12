@@ -2820,10 +2820,12 @@ func threadRun(L *LState) {
 			L.closeUpvalues(0)
 			if parent := L.Parent; parent != nil {
 				if L.wrapped {
-					L.G.CurrentThread = parent
-					L.Parent = nil
 					L.Push(lv)
-					defer L.kill()
+					defer func() {
+						L.G.CurrentThread = parent
+						L.Parent = nil
+						L.kill()
+					}()
 					parent.Panic(L)
 				} else {
 					L.SetTop(0)
