@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/wippyai/go-lua/pm"
 )
@@ -19,6 +20,9 @@ type replaceInfo struct {
 // Exercise the production output builder independently of the pattern matcher.
 func renderGsubRanges(str string, ranges []replaceInfo) string {
 	result := gsubResult{source: str}
+	if len(ranges) != 0 {
+		result.lastEnd = ranges[len(ranges)-1].Indicies[1]
+	}
 	for _, r := range ranges {
 		result.replace(r.Indicies[0], r.Indicies[1], r.String)
 	}
@@ -398,5 +402,30 @@ func BenchmarkGsubDynamicReplacement(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestGsubShortResultCapacity(t *testing.T) {
+	const run = 32768
+	source := strings.Repeat("a", run) + "-" + strings.Repeat("b", run)
+
+	result := gsubResult{source: source, lastEnd: len(source)}
+	result.replace(0, run, "x")
+	result.replace(run+1, len(source), "x")
+	if got := result.finish(); got != "x-x" {
+		t.Fatalf("unexpected result %q", got)
+	}
+	if result.out.Cap() > 32 {
+		t.Fatalf("three-byte result kept a %d-byte buffer", result.out.Cap())
+	}
+
+	// The first edit preserves its width and the second removes the tail.
+	// The returned string must release the original source-sized reservation.
+	late := gsubResult{source: source, lastEnd: len(source)}
+	late.replace(0, 1, "x")
+	late.replace(1, len(source), "y")
+	got := late.finish()
+	if got != "xy" || (late.out.Cap() > 32 && unsafe.StringData(got) == unsafe.StringData(late.out.String())) {
+		t.Fatal("short result retained the initial output buffer")
 	}
 }

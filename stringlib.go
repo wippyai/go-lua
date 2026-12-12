@@ -211,12 +211,19 @@ type gsubResult struct {
 	source  string
 	out     strings.Builder
 	offset  int
+	lastEnd int
 	changed bool
 }
 
 func (r *gsubResult) replace(start, end int, text string) {
 	if !r.changed {
-		r.out.Grow(len(r.source))
+		size := len(r.source)
+		if len(text) < end-start {
+			// Only the prefix, replacement and suffix after the final
+			// match are guaranteed to survive a shrinking replacement.
+			size = start + len(text) + (len(r.source) - r.lastEnd)
+		}
+		r.out.Grow(size)
 		r.changed = true
 	}
 	r.out.WriteString(r.source[r.offset:start])
@@ -229,7 +236,14 @@ func (r *gsubResult) finish() string {
 		return r.source
 	}
 	r.out.WriteString(r.source[r.offset:])
-	return r.out.String()
+	result := r.out.String()
+	// A later replacement can shrink an initially size-preserving edit.
+	// Copy only when the source-sized reservation would retain more
+	// unused memory than the entire result.
+	if r.out.Cap() >= len(r.source) && len(r.source)-len(result) > len(result) {
+		return strings.Clone(result)
+	}
+	return result
 }
 
 func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) string {
@@ -276,7 +290,7 @@ func replacementText(L *LState, v LValue) string {
 }
 
 func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) string {
-	result := gsubResult{source: str}
+	result := gsubResult{source: str, lastEnd: matches[len(matches)-1].Capture(1)}
 	for _, match := range matches {
 		idx := 0
 		if match.CaptureLength() > 2 { // has captures
@@ -296,9 +310,8 @@ func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) 
 }
 
 func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) string {
-	result := gsubResult{source: str}
+	result := gsubResult{source: str, lastEnd: matches[len(matches)-1].Capture(1)}
 	for _, match := range matches {
-		start, end := match.Capture(0), match.Capture(1)
 		L.Push(repl)
 		nargs := 0
 		if match.CaptureLength() > 2 { // has captures
@@ -317,7 +330,7 @@ func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) st
 		L.Call(nargs, 1)
 		ret := L.reg.Pop()
 		if !LVIsFalse(ret) {
-			result.replace(start, end, replacementText(L, ret))
+			result.replace(match.Capture(0), match.Capture(1), replacementText(L, ret))
 		}
 	}
 	return result.finish()
