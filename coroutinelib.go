@@ -105,6 +105,7 @@ func coResume(L *LState) int {
 		L.XMoveTo(th, nargs)
 	}
 	top := L.GetTop()
+	th.adjustResumeResults()
 	th.yieldState = yieldNone
 	threadRun(th)
 	if th.yieldState != yieldSystem || L.Parent == nil {
@@ -165,6 +166,7 @@ func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
 	L.G.CurrentThread = th
 	nargs := L.GetTop()
 	L.XMoveTo(th, nargs)
+	th.adjustResumeResults()
 	th.yieldState = yieldNone
 
 	top := L.GetTop()

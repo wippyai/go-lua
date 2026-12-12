@@ -510,6 +510,7 @@ func newLState(options Options) *LState {
 			ls.currentFrame = nil
 			ls.wrapped = false
 			ls.yieldState = yieldNone
+			ls.resumeTop = 0
 			ls.uvcache = nil
 			ls.mainLoop = mainLoop
 			ls.ctx = nil
@@ -708,6 +709,7 @@ func (ls *LState) kill() {
 	// Dead coroutines retain their frames for debug inspection, but cannot resume.
 	ls.clearYieldContinuation()
 	ls.yieldState = yieldNone
+	ls.resumeTop = 0
 	ls.frameExt = nil
 	ls.Dead = true
 	if ls.ctxCancelFn != nil {
@@ -2074,6 +2076,7 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 		}
 	}
 	top := ls.GetTop()
+	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
 	threadRun(th)
 	haserror := LVIsFalse(ls.Get(top + 1))
@@ -2157,6 +2160,7 @@ func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ..
 		}
 	}
 	top := ls.GetTop()
+	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
 	threadRun(th)
 	haserror := LVIsFalse(ls.Get(top + 1))
