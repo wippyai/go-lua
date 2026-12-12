@@ -259,40 +259,23 @@ func baseRawSet(L *LState) int {
 }
 
 func baseSelect(L *LState) int {
-	L.CheckTypes(1, LTNumber, LTInteger, LTString)
-	switch lv := L.Get(1).(type) {
-	case LNumber:
-		idx := int(lv)
-		num := L.GetTop()
-		if idx < 0 {
-			idx = num + idx
-		} else if idx > num {
-			idx = num
-		}
-		if 1 > idx {
-			L.ArgError(1, "index out of range")
-		}
-		return num - idx
-	case LInteger:
-		idx := int(lv)
-		num := L.GetTop()
-		if idx < 0 {
-			idx = num + idx
-		} else if idx > num {
-			idx = num
-		}
-		if 1 > idx {
-			L.ArgError(1, "index out of range")
-		}
-		return num - idx
-	case LString:
-		if string(lv) != "#" {
-			L.ArgError(1, "invalid string '"+string(lv)+"'")
-		}
+	// Lua treats a string starting with '#' as an arity query.
+	if s, ok := L.Get(1).(LString); ok && len(s) > 0 && s[0] == '#' {
 		L.Push(lintegerToValue(LInteger(L.GetTop() - 1)))
 		return 1
 	}
-	return 0
+
+	idx := checkInteger(L, 1)
+	top := LInteger(L.GetTop())
+	if idx < 0 {
+		idx += top
+	} else if idx > top {
+		return 0
+	}
+	if idx < 1 {
+		L.ArgError(1, "index out of range")
+	}
+	return int(top - idx)
 }
 
 func baseSetMetatable(L *LState) int {
@@ -328,12 +311,12 @@ func baseToNumber(L *LState) int {
 		}
 		return 1
 	}
-	base := L.CheckInt(2)
+	base := checkInteger(L, 2)
 	L.CheckType(1, LTString)
 	if base < 2 || base > 36 {
 		L.ArgError(2, "base out of range")
 	}
-	if n, ok := numparse.ParseBase(string(L.Get(1).(LString)), base); ok {
+	if n, ok := numparse.ParseBase(string(L.Get(1).(LString)), int(base)); ok {
 		L.Push(LInteger(n))
 	} else {
 		L.Push(LNil)
