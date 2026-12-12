@@ -69,7 +69,7 @@ func coYield(L *LState) int {
 
 func coResume(L *LState) int {
 	th := L.CheckThread(1)
-	if L.G.CurrentThread == th || L.hasActiveAncestor(th) {
+	if L == th || L.activeThread(th) {
 		msg := "can not resume a running thread"
 		if th.wrapped {
 			L.RaiseError(msg)

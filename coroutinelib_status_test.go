@@ -64,3 +64,53 @@ assert(ok and v == "done", v)
 		t.Fatal(err)
 	}
 }
+
+func TestGoResumeRejectsActiveThreads(t *testing.T) {
+	for _, api := range []string{"Resume", "ResumeInto"} {
+		t.Run(api, func(t *testing.T) {
+			root := NewState()
+			defer root.Close()
+
+			root.SetGlobal("check_active", root.NewFunction(func(current *LState) int {
+				// Embedders may inspect status using the root state.
+				if got := root.Status(root); got != "normal" {
+					t.Fatalf("root status inside nested coroutine = %q", got)
+				}
+				for _, target := range []*LState{root, current.Parent, current} {
+					frame, top, parent := target.currentFrame, target.GetTop(), target.Parent
+					var state ResumeState
+					var err error
+					if api == "ResumeInto" {
+						state, _, err = current.ResumeInto(target, nil, nil)
+					} else {
+						state, _, err = current.Resume(target, nil)
+					}
+					if state != ResumeError || err == nil {
+						t.Fatalf("resuming an active thread returned %v, %v", state, err)
+					}
+					if target.currentFrame != frame || target.GetTop() != top || target.Parent != parent || current.G.CurrentThread != current {
+						t.Fatal("rejected resume changed an active thread")
+					}
+				}
+				return 0
+			}))
+			if err := root.DoString(`
+local outer = coroutine.create(function()
+	local inner = coroutine.create(function()
+		check_active()
+		coroutine.yield("paused")
+		return "finished"
+	end)
+	local ok, result = coroutine.resume(inner)
+	assert(ok and result == "paused", result)
+	ok, result = coroutine.resume(inner)
+	assert(ok and result == "finished", result)
+end)
+local ok, err = coroutine.resume(outer)
+assert(ok, err)
+`); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

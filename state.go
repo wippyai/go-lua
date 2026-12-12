@@ -2016,11 +2016,11 @@ func (ls *LState) SetMetatable(obj LValue, mt LValue) {
 
 /* coroutine operations {{{ */
 
-// A coroutine waiting for a nested resume is active until control returns
-// to it. This includes callers above the immediate parent.
-func (ls *LState) hasActiveAncestor(th *LState) bool {
-	for parent := ls.Parent; parent != nil; parent = parent.Parent {
-		if parent == th {
+// An active thread is either executing or waiting for a nested resume.
+// Go callers may inspect the chain through a different state in this VM.
+func (ls *LState) activeThread(th *LState) bool {
+	for current := ls.G.CurrentThread; current != nil; current = current.Parent {
+		if current == th {
 			return true
 		}
 	}
@@ -2033,13 +2033,19 @@ func (ls *LState) Status(th *LState) string {
 		status = "dead"
 	} else if ls.G.CurrentThread == th {
 		status = "running"
-	} else if ls.hasActiveAncestor(th) {
+	} else if ls.activeThread(th) {
 		status = "normal"
 	}
 	return status
 }
 
 func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState, []LValue, error) {
+	if ls == th || ls.activeThread(th) {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
+	}
+	if th.Dead {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a dead thread")
+	}
 	isstarted := th.isStarted()
 	if !isstarted {
 		base := 0
@@ -2055,12 +2061,6 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 		})
 	}
 
-	if ls.G.CurrentThread == th {
-		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
-	}
-	if th.Dead {
-		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a dead thread")
-	}
 	th.Parent = ls
 	ls.G.CurrentThread = th
 	if !isstarted {
@@ -2124,6 +2124,12 @@ func (ls *LState) Yield(values ...LValue) int {
 // ResumeInto is like Resume but uses a pre-allocated buffer for return values.
 // This avoids allocations in the hot path.
 func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ...LValue) (ResumeState, []LValue, error) {
+	if ls == th || ls.activeThread(th) {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
+	}
+	if th.Dead {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a dead thread")
+	}
 	isstarted := th.isStarted()
 	if !isstarted {
 		base := 0
@@ -2139,12 +2145,6 @@ func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ..
 		})
 	}
 
-	if ls.G.CurrentThread == th {
-		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
-	}
-	if th.Dead {
-		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a dead thread")
-	}
 	th.Parent = ls
 	ls.G.CurrentThread = th
 	if !isstarted {
