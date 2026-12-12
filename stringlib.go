@@ -591,6 +591,9 @@ func strPack(L *LState) int {
 		case 'c':
 			size := ps.getNum(0)
 			s := L.CheckString(ps.arg)
+			if len(s) > size {
+				L.ArgError(ps.arg, "string longer than given size")
+			}
 			ps.arg++
 			if len(s) < size {
 				s = s + strings.Repeat("\x00", size-len(s))
@@ -599,6 +602,9 @@ func strPack(L *LState) int {
 
 		case 'z':
 			s := L.CheckString(ps.arg)
+			if strings.IndexByte(s, 0) >= 0 {
+				L.ArgError(ps.arg, "string contains zeros")
+			}
 			ps.arg++
 			buf = append(buf, s...)
 			buf = append(buf, 0)
@@ -606,6 +612,12 @@ func strPack(L *LState) int {
 		case 's':
 			size := ps.getNum(8)
 			s := L.CheckString(ps.arg)
+			if size < 1 || size > 8 {
+				L.RaiseError("invalid string length prefix size")
+			}
+			if size < 8 && uint64(len(s)) >= uint64(1)<<(8*size) {
+				L.ArgError(ps.arg, "string length does not fit in given size")
+			}
 			ps.arg++
 			buf = appendUintN(buf, uint64(len(s)), size, ps.byteOrder)
 			buf = append(buf, s...)
