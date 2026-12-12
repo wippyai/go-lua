@@ -80,6 +80,59 @@ func testGsubReplacementValue(arg LValue) LValue {
 	}
 }
 
+// Retained for the legacy replacement oracle only.
+type flagScanner struct {
+	flag       byte
+	start      string
+	end        string
+	buf        []byte
+	str        string
+	Length     int
+	Pos        int
+	HasFlag    bool
+	ChangeFlag bool
+}
+
+func newFlagScanner(flag byte, start, end, str string) *flagScanner {
+	return &flagScanner{flag, start, end, make([]byte, 0, len(str)), str, len(str), 0, false, false}
+}
+
+func (fs *flagScanner) AppendString(str string) { fs.buf = append(fs.buf, str...) }
+
+func (fs *flagScanner) AppendChar(ch byte) { fs.buf = append(fs.buf, ch) }
+
+func (fs *flagScanner) String() string { return string(fs.buf) }
+
+func (fs *flagScanner) Next() (byte, bool) {
+	c := byte('\000')
+	fs.ChangeFlag = false
+	if fs.Pos == fs.Length {
+		if fs.HasFlag {
+			fs.AppendString(fs.end)
+		}
+		return c, true
+	}
+	c = fs.str[fs.Pos]
+	if c == fs.flag {
+		if fs.Pos < (fs.Length-1) && fs.str[fs.Pos+1] == fs.flag {
+			fs.HasFlag = false
+			fs.AppendChar(fs.flag)
+			fs.Pos += 2
+			return fs.Next()
+		}
+		if fs.Pos != fs.Length-1 {
+			if fs.HasFlag {
+				fs.AppendString(fs.end)
+			}
+			fs.AppendString(fs.start)
+			fs.ChangeFlag = true
+			fs.HasFlag = true
+		}
+	}
+	fs.Pos++
+	return c, false
+}
+
 func legacyGsubInfo(L *LState, str, replacement string, table *LTable, kind int, matches []*pm.MatchData) []replaceInfo {
 	info := make([]replaceInfo, 0, len(matches))
 	for _, match := range matches {
@@ -151,6 +204,14 @@ func TestGsubMatchesPreviousImplementation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("trial %d: %v", trial, err)
 		}
+		// The legacy matcher uses -1 for unlimited, whereas Lua uses
+		// an omitted argument. An explicit zero requests no matches.
+		var bound LValue = LNumber(limit)
+		if limit < 0 {
+			bound = LNil
+		} else if limit == 0 {
+			matches = nil
+		}
 		for kind := 0; kind < 3; kind++ {
 			L := NewState()
 			replacement := replacements[rng.Intn(len(replacements))]
@@ -175,7 +236,15 @@ func TestGsubMatchesPreviousImplementation(t *testing.T) {
 				repl = fn
 			}
 			want := legacyGsubDoReplace(str, legacyGsubInfo(L, str, replacement, table, kind, matches))
-			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(str), LString(pattern), repl, LNumber(limit)); err != nil {
+			err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(str), LString(pattern), repl, bound)
+			if kind == 0 && replacement == "%x" && len(matches) > 0 {
+				if err == nil || !strings.Contains(err.Error(), "invalid use") {
+					t.Fatalf("expected invalid replacement escape, got %v", err)
+				}
+				L.Close()
+				continue
+			}
+			if err != nil {
 				t.Fatalf("trial %d kind %d: %v", trial, kind, err)
 			}
 			got := string(L.Get(-2).(LString))
@@ -204,7 +273,11 @@ func TestGsubSpecialCases(t *testing.T) {
 		t.Run(fmt.Sprintf("%q/%q", tc.source, tc.pattern), func(t *testing.T) {
 			L := NewState()
 			defer L.Close()
-			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(tc.source), LString(tc.pattern), LString(tc.replacement), LNumber(tc.limit)); err != nil {
+			var bound LValue = LNil
+			if tc.limit >= 0 {
+				bound = LInteger(tc.limit)
+			}
+			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(tc.source), LString(tc.pattern), LString(tc.replacement), bound); err != nil {
 				t.Fatal(err)
 			}
 			if got, count := string(L.Get(-2).(LString)), int(L.Get(-1).(LInteger)); got != tc.want || count != tc.count {
