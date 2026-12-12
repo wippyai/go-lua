@@ -53,6 +53,15 @@ func TestPackIntegerFields(t *testing.T) {
 				end
 			end
 		`},
+		{"mixed integer and string fields", `
+			local fmt = ">I0002s0009<i9s2"
+			local packed = string.pack(fmt, 258, "A", -2, "BC")
+			local expected = string.char(1, 2)..string.rep("\0", 8).."\1A"
+				..string.char(254)..string.rep(string.char(255), 8).."\2\0BC"
+			assert(packed == expected)
+			local a, b, c, d, pos = string.unpack(fmt, "X"..packed, 2)
+			assert(a == 258 and b == "A" and c == -2 and d == "BC" and pos == #packed + 2)
+		`},
 		{"invalid widths", `
 			for _, fmt in ipairs({"i0", "I0", "i17", "I17", "I18446744073709551617"}) do
 				assert(not pcall(string.packsize, fmt))

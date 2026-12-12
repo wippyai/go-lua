@@ -486,7 +486,7 @@ func (ps *packState) next() (byte, bool) {
 	return 0, false
 }
 
-func (ps *packState) getNum(def int) int {
+func (ps *packState) getNum(L *LState, def int) int {
 	if ps.pos >= len(ps.fmt) {
 		return def
 	}
@@ -495,12 +495,11 @@ func (ps *packState) getNum(def int) int {
 	}
 	n := 0
 	for ps.pos < len(ps.fmt) && ps.fmt[ps.pos] >= '0' && ps.fmt[ps.pos] <= '9' {
-		// Leave further digits for format validation instead of wrapping
-		// a large decimal width into an apparently valid small width.
-		if n > (math.MaxInt-9)/10 {
-			break
+		digit := int(ps.fmt[ps.pos] - '0')
+		if n > (math.MaxInt-digit)/10 {
+			L.RaiseError("format size too large")
 		}
-		n = n*10 + int(ps.fmt[ps.pos]-'0')
+		n = n*10 + digit
 		ps.pos++
 	}
 	return n
@@ -517,7 +516,7 @@ func (ps *packState) integerField(L *LState, code byte) (size int, signed bool) 
 	case 'l', 'L', 'j', 'J', 'T':
 		return 8, code == 'l' || code == 'j'
 	}
-	size = ps.getNum(4)
+	size = ps.getNum(L, 4)
 	if size < 1 || size > 16 {
 		L.RaiseError("integral size (%d) out of limits [1,16]", size)
 	}
@@ -539,6 +538,9 @@ func (ps *packState) packInteger(L *LState, buf []byte, code byte) []byte {
 		}
 	}
 	ps.arg++
+	if size == 1 {
+		return append(buf, byte(v))
+	}
 	var field [16]byte
 	if signed && v < 0 && size > 8 {
 		for i := range field {
@@ -546,10 +548,10 @@ func (ps *packState) packInteger(L *LState, buf []byte, code byte) []byte {
 		}
 	}
 	if ps.byteOrder == binary.BigEndian {
-		ps.byteOrder.PutUint64(field[8:], uint64(v))
+		binary.BigEndian.PutUint64(field[8:], uint64(v))
 		return append(buf, field[16-size:]...)
 	}
-	ps.byteOrder.PutUint64(field[:8], uint64(v))
+	binary.LittleEndian.PutUint64(field[:8], uint64(v))
 	return append(buf, field[:size]...)
 }
 
@@ -567,11 +569,10 @@ func (ps *packState) unpackInteger(L *LState, data string, pos int, code byte) i
 			field, extra = field[:8], field[8:]
 		}
 	}
-	var v int64
-	if signed {
-		v = readIntN([]byte(field), len(field), ps.byteOrder)
-	} else {
-		v = int64(readUintN([]byte(field), len(field), ps.byteOrder))
+	v := int64(readUintN(field, ps.byteOrder))
+	if signed && len(field) < 8 {
+		shift := uint(8 * (8 - len(field)))
+		v = v << shift >> shift
 	}
 	var extension byte
 	if signed && v < 0 {
@@ -584,6 +585,15 @@ func (ps *packState) unpackInteger(L *LState, data string, pos int, code byte) i
 	}
 	L.Push(LInteger(v))
 	return pos + size
+}
+
+// Lua allows length fields from one to sixteen bytes, including zero extension.
+func (ps *packState) stringLengthSize(L *LState) int {
+	size := ps.getNum(L, 8)
+	if size < 1 || size > 16 {
+		L.RaiseError("invalid string length prefix size")
+	}
+	return size
 }
 
 func strPack(L *LState) int {
@@ -612,7 +622,7 @@ func strPack(L *LState) int {
 		case '=':
 			ps.byteOrder = nativeByteOrder()
 		case '!':
-			ps.maxAlign = ps.getNum(maxIntSize())
+			ps.maxAlign = ps.getNum(L, maxIntSize())
 
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			buf = ps.packInteger(L, buf, c)
@@ -631,8 +641,11 @@ func strPack(L *LState) int {
 			buf = append(buf, b...)
 
 		case 'c':
-			size := ps.getNum(0)
+			size := ps.getNum(L, 0)
 			s := L.CheckString(ps.arg)
+			if len(s) > size {
+				L.ArgError(ps.arg, "string longer than given size")
+			}
 			ps.arg++
 			if len(s) < size {
 				s = s + strings.Repeat("\x00", size-len(s))
@@ -641,15 +654,28 @@ func strPack(L *LState) int {
 
 		case 'z':
 			s := L.CheckString(ps.arg)
+			if strings.IndexByte(s, 0) >= 0 {
+				L.ArgError(ps.arg, "string contains zeros")
+			}
 			ps.arg++
 			buf = append(buf, s...)
 			buf = append(buf, 0)
 
 		case 's':
-			size := ps.getNum(8)
+			size := ps.stringLengthSize(L)
 			s := L.CheckString(ps.arg)
+			if size < 8 && uint64(len(s)) >= uint64(1)<<(8*size) {
+				L.ArgError(ps.arg, "string length does not fit in given size")
+			}
 			ps.arg++
-			buf = appendUintN(buf, uint64(len(s)), size, ps.byteOrder)
+			var prefix [16]byte
+			if ps.byteOrder == binary.BigEndian {
+				binary.BigEndian.PutUint64(prefix[8:], uint64(len(s)))
+				buf = append(buf, prefix[len(prefix)-size:]...)
+			} else {
+				binary.LittleEndian.PutUint64(prefix[:8], uint64(len(s)))
+				buf = append(buf, prefix[:size]...)
+			}
 			buf = append(buf, s...)
 
 		case 'x':
@@ -695,7 +721,7 @@ func strUnpack(L *LState) int {
 		case '=':
 			ps.byteOrder = nativeByteOrder()
 		case '!':
-			ps.maxAlign = ps.getNum(maxIntSize())
+			ps.maxAlign = ps.getNum(L, maxIntSize())
 
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			pos = ps.unpackInteger(L, data, pos, c)
@@ -719,7 +745,7 @@ func strUnpack(L *LState) int {
 			results++
 
 		case 'c':
-			size := ps.getNum(0)
+			size := ps.getNum(L, 0)
 			if pos+size > len(data) {
 				L.RaiseError("data string too short")
 			}
@@ -740,17 +766,27 @@ func strUnpack(L *LState) int {
 			results++
 
 		case 's':
-			size := ps.getNum(8)
-			if pos+size > len(data) {
+			size := ps.stringLengthSize(L)
+			if pos < 0 || pos > len(data)-size {
 				L.RaiseError("data string too short")
 			}
-			strLen := int(readUintN([]byte(data[pos:]), size, ps.byteOrder))
+			prefix := data[pos : pos+size]
 			pos += size
-			if pos+strLen > len(data) {
+			// Discard zero extension before converting to the host integer width.
+			if ps.byteOrder == binary.BigEndian {
+				prefix = strings.TrimLeft(prefix, "\x00")
+			} else {
+				prefix = strings.TrimRight(prefix, "\x00")
+			}
+			if len(prefix) > 8 {
+				L.RaiseError("string length does not fit in an integer")
+			}
+			length := readUintN(prefix, ps.byteOrder)
+			if length > uint64(len(data)-pos) {
 				L.RaiseError("data string too short")
 			}
-			L.Push(LString(data[pos : pos+strLen]))
-			pos += strLen
+			L.Push(LString(data[pos : pos+int(length)]))
+			pos += int(length)
 			results++
 
 		case 'x':
@@ -789,7 +825,7 @@ func strPacksize(L *LState) int {
 		case '<', '>', '=':
 			// endianness, no size
 		case '!':
-			ps.getNum(maxIntSize())
+			ps.getNum(L, maxIntSize())
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			width, _ := ps.integerField(L, c)
 			size += width
@@ -798,7 +834,7 @@ func strPacksize(L *LState) int {
 		case 'd', 'n':
 			size += 8
 		case 'c':
-			size += ps.getNum(0)
+			size += ps.getNum(L, 0)
 		case 'x':
 			size++
 		case 'X':
@@ -822,43 +858,17 @@ func maxIntSize() int {
 	return 8
 }
 
-func appendUintN(buf []byte, v uint64, n int, order binary.ByteOrder) []byte {
-	b := make([]byte, 8)
-	order.PutUint64(b, v)
-	if order == binary.BigEndian {
-		return append(buf, b[8-n:]...)
+func readUintN(field string, order binary.ByteOrder) uint64 {
+	if len(field) == 1 {
+		return uint64(field[0])
 	}
-	return append(buf, b[:n]...)
-}
-
-func readIntN(b []byte, n int, order binary.ByteOrder) int64 {
 	var buf [8]byte
 	if order == binary.BigEndian {
-		if b[0]&0x80 != 0 {
-			for i := range buf {
-				buf[i] = 0xff
-			}
-		}
-		copy(buf[8-n:], b[:n])
-	} else {
-		copy(buf[:n], b[:n])
-		if b[n-1]&0x80 != 0 {
-			for i := n; i < 8; i++ {
-				buf[i] = 0xff
-			}
-		}
+		copy(buf[8-len(field):], field)
+		return binary.BigEndian.Uint64(buf[:])
 	}
-	return int64(order.Uint64(buf[:]))
-}
-
-func readUintN(b []byte, n int, order binary.ByteOrder) uint64 {
-	var buf [8]byte
-	if order == binary.BigEndian {
-		copy(buf[8-n:], b[:n])
-	} else {
-		copy(buf[:n], b[:n])
-	}
-	return order.Uint64(buf[:])
+	copy(buf[:], field)
+	return binary.LittleEndian.Uint64(buf[:])
 }
 
 //
