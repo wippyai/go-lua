@@ -2016,13 +2016,24 @@ func (ls *LState) SetMetatable(obj LValue, mt LValue) {
 
 /* coroutine operations {{{ */
 
+// A coroutine waiting for a nested resume is active until control returns
+// to it. This includes callers above the immediate parent.
+func (ls *LState) hasActiveAncestor(th *LState) bool {
+	for parent := ls.Parent; parent != nil; parent = parent.Parent {
+		if parent == th {
+			return true
+		}
+	}
+	return false
+}
+
 func (ls *LState) Status(th *LState) string {
 	status := "suspended"
 	if th.Dead {
 		status = "dead"
 	} else if ls.G.CurrentThread == th {
 		status = "running"
-	} else if ls.Parent == th {
+	} else if ls.hasActiveAncestor(th) {
 		status = "normal"
 	}
 	return status
