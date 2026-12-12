@@ -241,6 +241,7 @@ type LState struct {
 	ctxDone      <-chan struct{}
 	frameExt     map[int16]*callFrameExt // lazy-allocated frame extensions keyed by Idx
 	yieldState   uint8                   // 0=not yielded, 1=system yield, 2=user yield
+	resumeTop    int32                   // fixed result top plus one, zero for open results
 	yieldCont    uint8                   // pending yield continuation type for Lua frames
 	yieldContRA  int32                   // target register for continuation result
 	yieldContRB  int32                   // call's ReturnBase (where the result lands)

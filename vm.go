@@ -2504,6 +2504,16 @@ func mainLoopWithContext(L *LState, baseframe *callFrame) {
 	}
 }
 
+// A yielding Go call loses its frame before its results arrive. Apply the
+// original call width after resume arguments have landed, just as a normal
+// return pads missing values with nil and discards excess values.
+func (L *LState) adjustResumeResults() {
+	if top := L.resumeTop; top != 0 {
+		L.resumeTop = 0
+		L.reg.SetTop(int(top) - 1)
+	}
+}
+
 func switchToParentThread(L *LState, nargs int, haserror bool, kill bool) {
 	parent := L.Parent
 	if parent == nil {
@@ -2519,6 +2529,9 @@ func switchToParentThread(L *LState, nargs int, haserror bool, kill bool) {
 		}
 	}
 	L.XMoveTo(parent, nargs)
+	if !kill && !haserror && L.currentFrame.NRet != MultRet {
+		L.resumeTop = L.currentFrame.ReturnBase + int32(L.currentFrame.NRet) + 1
+	}
 	L.clearFrameExt(L.currentFrame)
 	L.stack.Pop()
 	offset := L.currentFrame.LocalBase - L.currentFrame.ReturnBase
