@@ -86,16 +86,27 @@ func tableMaxN(L *LState) int {
 
 func tableRemove(L *LState) int {
 	tbl := L.CheckTable(1)
-	var removed LValue
-	var success bool
-	if L.GetTop() == 1 {
-		removed, success = tbl.Remove(-1)
-	} else {
-		removed, success = tbl.Remove(L.CheckInt(2))
+	size := LInteger(tbl.Len())
+	pos := size
+	if L.Get(2) != LNil {
+		pos = checkInteger(L, 2)
+		// Lua accepts the default position (zero for an empty sequence)
+		// and the position immediately after the last element.
+		if pos != size && (pos < 1 || pos > size+1) {
+			L.ArgError(2, "position out of bounds")
+		}
 	}
-	if !success {
+
+	if tbl.Immutable {
 		L.RaiseError("attempt to remove from Immutable table")
 		return 0
+	}
+	var removed LValue
+	if pos == 0 {
+		removed = tbl.RawGetInt(0)
+		tbl.RawSetInt(0, LNil)
+	} else {
+		removed = tbl.removeMutable(int(pos), int(size))
 	}
 	L.Push(removed)
 	return 1
@@ -128,16 +139,19 @@ func concatField(L *LState, b *strings.Builder, tbl *LTable, i int) {
 
 func tableInsert(L *LState) int {
 	tbl := L.CheckTable(1)
-	nargs := L.GetTop()
-	if nargs == 1 {
-		L.RaiseError("wrong number of arguments")
-	}
-
 	var success bool
-	if L.GetTop() == 2 {
+	switch L.GetTop() {
+	case 2:
 		success = tbl.Append(L.Get(2))
-	} else {
-		success = tbl.Insert(L.CheckInt(2), L.CheckAny(3))
+	case 3:
+		pos := checkInteger(L, 2)
+		size := tbl.Len()
+		if pos < 1 || pos > LInteger(size)+1 {
+			L.ArgError(2, "position out of bounds")
+		}
+		success = !tbl.Immutable && tbl.insertMutable(int(pos), L.Get(3), size)
+	default:
+		L.RaiseError("wrong number of arguments to 'insert'")
 	}
 	if !success {
 		L.RaiseError("attempt to insert into Immutable table")
