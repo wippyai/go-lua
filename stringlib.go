@@ -41,6 +41,27 @@ func OpenString(L *LState) int {
 	return 1
 }
 
+// stringPosition resolves negative byte positions before clipping. Keep the
+// Lua integer width until a position is known to fit the source string.
+func stringPosition(pos, size LInteger) LInteger {
+	if pos < 0 {
+		return pos + size + 1
+	}
+	return pos
+}
+
+func stringSearchOffset(L *LState, size int) (int, bool) {
+	if L.Get(3) == LNil {
+		return 0, true
+	}
+	start := max(stringPosition(checkInteger(L, 3), LInteger(size)), 1)
+	// An empty match is possible one byte past the last character.
+	if start-1 > LInteger(size) {
+		return 0, false
+	}
+	return int(start - 1), true
+}
+
 func strByte(L *LState) int {
 	str := L.CheckString(1)
 	start := LInteger(1)
@@ -53,18 +74,8 @@ func strByte(L *LState) int {
 		end = checkInteger(L, 3)
 	}
 	n := LInteger(len(str))
-	if start < 0 {
-		start += n + 1
-	}
-	if end < 0 {
-		end += n + 1
-	}
-	if start < 1 {
-		start = 1
-	}
-	if end > n {
-		end = n
-	}
+	start = max(stringPosition(start, n), 1)
+	end = min(stringPosition(end, n), n)
 	if start > end {
 		return 0
 	}
@@ -96,18 +107,13 @@ func strDump(L *LState) int {
 func strFind(L *LState) int {
 	str := L.CheckString(1)
 	pattern := L.CheckString(2)
-	if len(pattern) == 0 {
-		L.Push(LInteger(1))
-		L.Push(LInteger(0))
-		return 2
+	init, ok := stringSearchOffset(L, len(str))
+	if !ok {
+		L.Push(LNil)
+		return 1
 	}
-	init := luaIndex2StringIndex(str, L.OptInt(3, 1), true)
-	plain := false
-	if L.GetTop() == 4 {
-		plain = LVAsBool(L.Get(4))
-	}
-
-	if plain {
+	plain := LVAsBool(L.Get(4))
+	if plain || pattern == "" {
 		pos := strings.Index(str[init:], pattern)
 		if pos < 0 {
 			L.Push(LNil)
@@ -349,14 +355,10 @@ func strLower(L *LState) int {
 func strMatch(L *LState) int {
 	str := L.CheckString(1)
 	pattern := L.CheckString(2)
-	offset := L.OptInt(3, 1)
-	l := len(str)
-	if offset < 0 {
-		offset = l + offset + 1
-	}
-	offset--
-	if offset < 0 {
-		offset = 0
+	offset, ok := stringSearchOffset(L, len(str))
+	if !ok {
+		L.Push(LNil)
+		return 1
 	}
 
 	mds, err := pm.Find(pattern, unsafeFastStringToReadOnlyBytes(str), offset, 1)
@@ -433,15 +435,18 @@ func strReverse(L *LState) int {
 
 func strSub(L *LState) int {
 	str := L.CheckString(1)
-	start := luaIndex2StringIndex(str, L.CheckInt(2), true)
-	end := luaIndex2StringIndex(str, L.OptInt(3, -1), false)
-	l := len(str)
-	if start >= l || end < start {
+	size := LInteger(len(str))
+	start := max(stringPosition(checkInteger(L, 2), size), 1)
+	end := size
+	if L.Get(3) != LNil {
+		end = min(stringPosition(checkInteger(L, 3), size), size)
+	}
+	if start > end {
 		L.Push(emptyLString)
 	} else {
 		// Clone so the result owns its bytes; a raw slice would keep the
 		// entire source string's backing array alive for the substring's lifetime.
-		L.Push(LString(strings.Clone(str[start:end])))
+		L.Push(LString(strings.Clone(str[start-1 : end])))
 	}
 	return 1
 }
@@ -450,21 +455,6 @@ func strUpper(L *LState) int {
 	str := L.CheckString(1)
 	L.Push(LString(strings.ToUpper(str)))
 	return 1
-}
-
-func luaIndex2StringIndex(str string, i int, start bool) int {
-	if start && i != 0 {
-		i -= 1
-	}
-	l := len(str)
-	if i < 0 {
-		i = l + i + 1
-	}
-	i = intMax(0, i)
-	if !start && i > l {
-		i = l
-	}
-	return i
 }
 
 type packState struct {
