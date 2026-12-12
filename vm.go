@@ -2863,14 +2863,23 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 		}
 		if frame.Protected {
 			// Capture frame values before popping (frame memory may be reused after pop)
-			returnBase := frame.ReturnBase
+			returnBase, nret := int(frame.ReturnBase), int(frame.NRet)
 			L.closeUpvalues(int(frame.LocalBase))
 			var errFunc *LFunction
 			if ext := L.getFrameExt(frame); ext != nil {
 				errFunc = ext.ErrFunc
 			}
 
-			L.unwindCallFrames(i)
+			// A protected tail call can be the coroutine's only remaining
+			// frame. Keep it for the final transfer to the resumer.
+			root := i == 0 && L.Parent != nil
+			if root {
+				L.unwindCallFrames(1)
+				frame.Protected = false
+				L.clearFrameExt(frame)
+			} else {
+				L.unwindCallFrames(i)
+			}
 
 			// Call error handler if present (xpcall)
 			if errFunc != nil {
@@ -2880,6 +2889,8 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 				if err == nil {
 					errValue = L.Get(-1)
 					L.Pop(1)
+				} else if handlerErr, ok := err.(*ApiError); ok {
+					errValue = handlerErr.Object
 				}
 			}
 
@@ -2888,9 +2899,22 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 				SetErrorMetatable(L, e)
 			}
 
-			// Set up return values: false, error_message
-			L.reg.Set(int(returnBase), LFalse)
-			L.reg.Set(int(returnBase)+1, errValue)
+			if root {
+				L.SetTop(0)
+				L.Push(LFalse)
+				L.Push(errValue)
+				switchToParentThread(L, 2, false, true)
+				return true
+			}
+
+			// Discard the failed callback's registers before resuming the
+			// caller. A multret continuation consumes everything up to Top.
+			L.reg.SetTop(returnBase)
+			L.Push(LFalse)
+			L.Push(errValue)
+			if nret != MultRet {
+				L.reg.SetTop(returnBase + nret)
+			}
 
 			return true
 		}
