@@ -374,7 +374,7 @@ func baseUnpack(L *LState) int {
 }
 
 func baseXPCall(L *LState) int {
-	L.CheckType(1, LTFunction)
+	L.CheckAny(1)
 	var errfunc *LFunction
 	if handler, ok := L.Get(2).(LGoFunc); ok {
 		errfunc = L.NewFunction(LGFunction(handler))

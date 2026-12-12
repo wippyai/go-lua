@@ -1755,15 +1755,8 @@ func mainLoopWithContext(L *LState, baseframe *callFrame) {
 					return
 				}
 				// If tail call returned to a Go frame, check for continuation (e.g. pcall)
-				if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-					ext := L.getFrameExt(L.currentFrame)
-					if ext != nil && ext.Continuation != nil {
-						if callGFunction(L, false) {
-							return
-						}
-					} else {
-						return
-					}
+				if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+					return
 				}
 			} else {
 				base := cf.Base
@@ -2135,16 +2128,8 @@ func mainLoopWithContext(L *LState, baseframe *callFrame) {
 				return
 			}
 			// Check if returning to a Go function
-			if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-				// If it has a continuation, call it to handle the return
-				ext := L.getFrameExt(L.currentFrame)
-				if ext != nil && ext.Continuation != nil {
-					if callGFunction(L, false) {
-						return
-					}
-				} else {
-					return
-				}
+			if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+				return
 			}
 
 		case OP_FORLOOP:
@@ -2584,15 +2569,8 @@ func returnFromTailcall(L *LState, baseframe *callFrame, cf *callFrame, RA int, 
 	if islast || L.currentFrame == nil {
 		return true
 	}
-	if L.currentFrame.GoFunc != nil || (L.currentFrame.Fn != nil && L.currentFrame.Fn.IsG) {
-		ext := L.getFrameExt(L.currentFrame)
-		if ext != nil && ext.Continuation != nil {
-			if callGFunction(L, false) {
-				return true
-			}
-		} else {
-			return true
-		}
+	if L.currentFrame.isGo() && finishGoContinuations(L, baseframe) {
+		return true
 	}
 
 	return false
@@ -2651,6 +2629,28 @@ func handleYieldContinuation(L *LState, cf *callFrame, inst uint32) {
 			cf.Pc += int32(int(pc&0x3ffff) - opMaxArgSbx)
 		}
 		cf.Pc++
+	}
+}
+
+func (frame *callFrame) isGo() bool {
+	return frame.GoFunc != nil || (frame.Fn != nil && frame.Fn.IsG)
+}
+
+// finishGoContinuations resumes each native caller suspended by CallK. A
+// frame without a continuation still has a Go caller waiting on this loop.
+func finishGoContinuations(L *LState, baseframe *callFrame) bool {
+	for {
+		frame := L.currentFrame
+		ext := L.getFrameExt(frame)
+		if ext == nil || ext.Continuation == nil {
+			return true
+		}
+		if callGFunction(L, false) || frame == baseframe || L.currentFrame == nil {
+			return true
+		}
+		if !L.currentFrame.isGo() {
+			return false
+		}
 	}
 }
 
