@@ -293,8 +293,7 @@ type strMatchData struct {
 	matches []*pm.MatchData
 }
 
-func strGmatchIter(L *LState) int {
-	md := L.Get(UpvalueIndex(1)).(*LUserData).Value.(*strMatchData)
+func (md *strMatchData) next(L *LState) int {
 	if len(md.matches) == 0 {
 		return 0
 	}
@@ -328,13 +327,16 @@ func strGmatch(L *LState) int {
 	if strings.HasPrefix(pattern, "^") {
 		pattern = "%" + pattern
 	}
-	mds, err := pm.Find(pattern, []byte(str), 0, -1)
+	mds, err := pm.Find(pattern, unsafeFastStringToReadOnlyBytes(str), 0, -1)
 	if err != nil {
 		L.RaiseError(err.Error())
 	}
-	ud := L.NewUserData()
-	ud.Value = &strMatchData{str: str, matches: mds}
-	L.Push(L.NewClosure(strGmatchIter, ud))
+	if len(mds) == 0 {
+		L.Push(L.NewFunction(func(*LState) int { return 0 }))
+		return 1
+	}
+	md := &strMatchData{str: str, matches: mds}
+	L.Push(L.NewFunction(md.next))
 	return 1
 }
 

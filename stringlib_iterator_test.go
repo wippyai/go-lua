@@ -4,6 +4,12 @@ import "testing"
 
 func TestStringGmatchIterator(t *testing.T) {
 	for _, tc := range []struct{ name, source string }{
+		{"empty iterators stay exhausted", `
+			local a, b = string.gmatch("abc", "z"), string.gmatch("abc", "z")
+			assert(a ~= b)
+			assert(select("#", a()) == 0 and select("#", a()) == 0)
+			assert(select("#", b()) == 0)
+		`},
 		{"standalone iterators own independent positions", `
 			assert(select("#", string.gmatch("abc", ".")) == 1)
 			local a = string.gmatch("ab", ".")
