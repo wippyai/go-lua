@@ -74,11 +74,11 @@ func mathAsin(L *LState) int {
 
 func mathAtan(L *LState) int {
 	y := float64(L.CheckNumber(1))
-	x := 1.0
-	if L.Get(2) != LNil {
-		x = float64(L.CheckNumber(2))
+	if L.Get(2) == LNil {
+		L.Push(LNumber(math.Atan(y)))
+	} else {
+		L.Push(LNumber(math.Atan2(y, float64(L.CheckNumber(2)))))
 	}
-	L.Push(LNumber(math.Atan2(y, x)))
 	return 1
 }
 
