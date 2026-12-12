@@ -273,7 +273,7 @@ func TestGsubSpecialCases(t *testing.T) {
 		t.Run(fmt.Sprintf("%q/%q", tc.source, tc.pattern), func(t *testing.T) {
 			L := NewState()
 			defer L.Close()
-			var bound LValue = LNil
+			bound := LNil
 			if tc.limit >= 0 {
 				bound = LInteger(tc.limit)
 			}
