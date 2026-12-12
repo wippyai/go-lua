@@ -496,6 +496,16 @@ func (ps *packState) getNum(def int) int {
 	return n
 }
 
+// Lua allows length fields from one to sixteen bytes, including zero extension.
+func (ps *packState) stringLengthSize(L *LState) int {
+	start := ps.pos
+	size := ps.getNum(8)
+	if size < 1 || size > 16 || len(strings.TrimLeft(ps.fmt[start:ps.pos], "0")) > 2 {
+		L.RaiseError("invalid string length prefix size")
+	}
+	return size
+}
+
 func strPack(L *LState) int {
 	fmtStr := L.CheckString(1)
 	ps := &packState{
@@ -610,16 +620,20 @@ func strPack(L *LState) int {
 			buf = append(buf, 0)
 
 		case 's':
-			size := ps.getNum(8)
+			size := ps.stringLengthSize(L)
 			s := L.CheckString(ps.arg)
-			if size < 1 || size > 8 {
-				L.RaiseError("invalid string length prefix size")
-			}
 			if size < 8 && uint64(len(s)) >= uint64(1)<<(8*size) {
 				L.ArgError(ps.arg, "string length does not fit in given size")
 			}
 			ps.arg++
-			buf = appendUintN(buf, uint64(len(s)), size, ps.byteOrder)
+			var prefix [16]byte
+			if ps.byteOrder == binary.BigEndian {
+				binary.BigEndian.PutUint64(prefix[8:], uint64(len(s)))
+				buf = append(buf, prefix[len(prefix)-size:]...)
+			} else {
+				binary.LittleEndian.PutUint64(prefix[:8], uint64(len(s)))
+				buf = append(buf, prefix[:size]...)
+			}
 			buf = append(buf, s...)
 
 		case 'x':
@@ -779,17 +793,27 @@ func strUnpack(L *LState) int {
 			results++
 
 		case 's':
-			size := ps.getNum(8)
-			if pos+size > len(data) {
+			size := ps.stringLengthSize(L)
+			if pos < 0 || pos > len(data)-size {
 				L.RaiseError("data string too short")
 			}
-			strLen := int(readUintN([]byte(data[pos:]), size, ps.byteOrder))
+			prefix := data[pos : pos+size]
 			pos += size
-			if pos+strLen > len(data) {
+			// Discard zero extension before converting to the host integer width.
+			if ps.byteOrder == binary.BigEndian {
+				prefix = strings.TrimLeft(prefix, "\x00")
+			} else {
+				prefix = strings.TrimRight(prefix, "\x00")
+			}
+			if len(prefix) > 8 {
+				L.RaiseError("string length does not fit in an integer")
+			}
+			length := readUintN([]byte(prefix), len(prefix), ps.byteOrder)
+			if length > uint64(len(data)-pos) {
 				L.RaiseError("data string too short")
 			}
-			L.Push(LString(data[pos : pos+strLen]))
-			pos += strLen
+			L.Push(LString(data[pos : pos+int(length)]))
+			pos += int(length)
 			results++
 
 		case 'x':
