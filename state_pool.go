@@ -43,6 +43,7 @@ func resetLState(ls *LState) {
 	ls.G = nil
 	ls.wrapped = false
 	ls.yieldState = yieldNone
+	ls.resumeTop = 0
 	ls.clearYieldContinuation()
 
 	// Debug callbacks and their dispatch history belong to the prior owner.
@@ -90,6 +91,7 @@ func newLStateWithGlobal(options Options, G *Global, env *LTable) *LState {
 		ls.mainLoop = mainLoop
 		ls.stop = 0
 		ls.yieldState = yieldNone
+		ls.resumeTop = 0
 		ls.ctx = nil
 		ls.ctxDone = nil
 
