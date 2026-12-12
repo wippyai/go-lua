@@ -18,6 +18,25 @@ func TestStringGmatchIterator(t *testing.T) {
 			assert(select("#", a()) == 0 and select("#", a()) == 0)
 			assert(b() == "y" and select("#", b()) == 0)
 		`},
+		{"optional byte position", `
+			local function positions(s, init)
+				local found = {}
+				for p in string.gmatch(s, "()", init) do found[#found+1] = p end
+				return table.concat(found, ",")
+			end
+			assert(positions("abc", nil) == "1,2,3,4")
+			assert(positions("abc", 0) == "1,2,3,4")
+			assert(positions("abc", -1) == "3,4")
+			assert(positions("abc", "2") == "2,3,4")
+			assert(positions("abc", 4) == "4")
+			assert(positions("abc", 5) == "")
+			assert(positions("abc", math.mininteger) == "1,2,3,4")
+			assert(positions("abc", math.maxinteger) == "")
+			assert(positions("", 1) == "1")
+			assert(positions("", 2) == "")
+			assert(string.gmatch("éa", "()a", 2)() == 3)
+			assert(not pcall(string.gmatch, "abc", ".", 1.25))
+		`},
 		{"capture positions and generic for", `
 			local it = string.gmatch("a1 b2", "()(%a)(%d)")
 			local pos, key, value = it()

@@ -41,6 +41,27 @@ func OpenString(L *LState) int {
 	return 1
 }
 
+// stringPosition resolves negative byte positions before clipping. Keep the
+// Lua integer width until a position is known to fit the source string.
+func stringPosition(pos, size LInteger) LInteger {
+	if pos < 0 {
+		return pos + size + 1
+	}
+	return pos
+}
+
+func stringSearchOffset(L *LState, size int) (int, bool) {
+	if L.Get(3) == LNil {
+		return 0, true
+	}
+	start := max(stringPosition(checkInteger(L, 3), LInteger(size)), 1)
+	// An empty match is possible one byte past the last character.
+	if start-1 > LInteger(size) {
+		return 0, false
+	}
+	return int(start - 1), true
+}
+
 func strByte(L *LState) int {
 	str := L.CheckString(1)
 	start := LInteger(1)
@@ -327,11 +348,16 @@ func (md *strMatchData) next(L *LState) int {
 func strGmatch(L *LState) int {
 	str := L.CheckString(1)
 	pattern := L.CheckString(2)
+	offset, ok := stringSearchOffset(L, len(str))
+	if !ok {
+		L.Push(L.NewFunction(func(*LState) int { return 0 }))
+		return 1
+	}
 	// Unlike find and match, gmatch treats an initial caret literally.
 	if strings.HasPrefix(pattern, "^") {
 		pattern = "%" + pattern
 	}
-	nextMatch, err := pm.NewIterator(pattern, unsafeFastStringToReadOnlyBytes(str), 0)
+	nextMatch, err := pm.NewIterator(pattern, unsafeFastStringToReadOnlyBytes(str), offset)
 	if err != nil {
 		L.RaiseError(err.Error())
 	}

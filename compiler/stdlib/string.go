@@ -40,10 +40,12 @@ var stringMethods = typ.NewRecord().
 	Field("gfind", typ.Func().
 		Param("s", typ.String).
 		Param("pattern", typ.String).
+		OptParam("init", typ.Number).
 		Returns(typ.Any).Build()).
 	Field("gmatch", typ.Func().
 		Param("s", typ.String).
 		Param("pattern", typ.String).
+		OptParam("init", typ.Number).
 		Returns(typ.Any).Build()).
 	Field("gsub", typ.Func().
 		Param("s", typ.String).
