@@ -985,6 +985,7 @@ func Find(pattern string, src []byte, offset, limit int) ([]*MatchData, error) {
 	v := newVM(src, insts)
 	defer v.release()
 
+	lastEnd := -1
 	for sourcePos := offset; sourcePos <= len(src); {
 		md := newMatchData(capSize)
 		v.matchData = md
@@ -997,7 +998,9 @@ func Find(pattern string, src []byte, offset, limit int) ([]*MatchData, error) {
 			return nil, err
 		}
 		sourcePos++
-		if ok {
+		// Skip an empty match at the end of the last accepted match.
+		if ok && newPos != lastEnd {
+			lastEnd = newPos
 			if sourcePos < newPos {
 				sourcePos = newPos
 			}
