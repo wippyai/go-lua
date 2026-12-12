@@ -69,7 +69,7 @@ func coYield(L *LState) int {
 
 func coResume(L *LState) int {
 	th := L.CheckThread(1)
-	if L == th || L.activeThread(th) {
+	if L.activeThread(th) {
 		msg := "can not resume a running thread"
 		if th.wrapped {
 			L.RaiseError(msg)
@@ -107,7 +107,7 @@ func coResume(L *LState) int {
 	top := L.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone
-	threadRun(th)
+	L.runChild(th)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}
@@ -170,7 +170,7 @@ func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
 	th.yieldState = yieldNone
 
 	top := L.GetTop()
-	threadRun(th)
+	L.runChild(th)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}

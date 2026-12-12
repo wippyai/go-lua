@@ -114,3 +114,29 @@ assert(ok, err)
 		})
 	}
 }
+
+func TestWrappedErrorRestoresRunningThread(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+	var wrapped *LState
+	L.SetGlobal("remember", L.NewFunction(func(child *LState) int {
+		wrapped = child
+		return 0
+	}))
+	if err := L.DoString(`
+local me = coroutine.running()
+local fail = coroutine.wrap(function()
+	remember()
+	error("wrapped error")
+end)
+local ok, message = pcall(fail)
+assert(not ok and string.find(tostring(message), "wrapped error", 1, true))
+assert(coroutine.running() == me)
+assert(coroutine.status(me) == "running")
+`); err != nil {
+		t.Fatal(err)
+	}
+	if wrapped == nil || !wrapped.Dead || wrapped.Parent != nil || L.G.CurrentThread != L {
+		t.Fatal("wrapped error did not release the parent and restore the running thread")
+	}
+}

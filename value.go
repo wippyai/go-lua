@@ -229,23 +229,24 @@ type LState struct {
 	Dead    bool
 	Options Options
 
-	stop         int32
-	reg          *registry
-	stack        callFrameStack
-	currentFrame *callFrame
-	wrapped      bool
-	uvcache      *Upvalue
-	mainLoop     func(*LState, *callFrame)
-	ctx          context.Context
-	ctxCancelFn  context.CancelFunc
-	ctxDone      <-chan struct{}
-	frameExt     map[int16]*callFrameExt // lazy-allocated frame extensions keyed by Idx
-	yieldState   uint8                   // 0=not yielded, 1=system yield, 2=user yield
-	resumeTop    int32                   // fixed result top plus one, zero for open results
-	yieldCont    uint8                   // pending yield continuation type for Lua frames
-	yieldContRA  int32                   // target register for continuation result
-	yieldContRB  int32                   // call's ReturnBase (where the result lands)
-	yieldContIdx int16                   // frame Idx that owns this continuation
+	stop            int32
+	reg             *registry
+	stack           callFrameStack
+	currentFrame    *callFrame
+	wrapped         bool
+	waitingOnResume bool // executing a child synchronously through resume
+	uvcache         *Upvalue
+	mainLoop        func(*LState, *callFrame)
+	ctx             context.Context
+	ctxCancelFn     context.CancelFunc
+	ctxDone         <-chan struct{}
+	frameExt        map[int16]*callFrameExt // lazy-allocated frame extensions keyed by Idx
+	yieldState      uint8                   // 0=not yielded, 1=system yield, 2=user yield
+	resumeTop       int32                   // fixed result top plus one, zero for open results
+	yieldCont       uint8                   // pending yield continuation type for Lua frames
+	yieldContRA     int32                   // target register for continuation result
+	yieldContRB     int32                   // call's ReturnBase (where the result lands)
+	yieldContIdx    int16                   // frame Idx that owns this continuation
 
 	hook          LValue         // debug hook function, or nil (see hook.go)
 	hookMask      uint8          // active HookMaskXxx bits
