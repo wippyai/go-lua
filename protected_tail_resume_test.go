@@ -9,8 +9,8 @@ func TestTailProtectedErrorAfterYield(t *testing.T) {
 		local cause = {}
 		local co = coroutine.create(function()
 			return pcall(function()
-			coroutine.yield("waiting")
-			error(cause)
+				coroutine.yield("waiting")
+				error(cause)
 			end)
 		end)
 		local ok, tag = coroutine.resume(co)
@@ -90,7 +90,8 @@ func TestNestedTailProtectedFailureAfterYield(t *testing.T) {
 		assert(ok and tag == "ready")
 		local function check(...)
 			local resumed, outer, inner, err = ...
-			assert(select("#", ...) == 4 and resumed and outer and inner == false and err == cause, "nested failure "..select("#", ...).." "..tostring(resumed).." "..tostring(outer).." "..tostring(inner).." "..tostring(err))
+			assert(select("#", ...) == 4, "extra results from nested failure")
+			assert(resumed and outer and inner == false and err == cause, "nested failure")
 		end
 		check(coroutine.resume(co))
 	`); err != nil {
