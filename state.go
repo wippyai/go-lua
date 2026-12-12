@@ -1186,9 +1186,7 @@ func (ls *LState) getFieldString(obj LValue, key string) LValue {
 func (ls *LState) setField(obj LValue, key LValue, value LValue) {
 	// Fast path: table without metatable - skip __newindex check
 	if tb, ok := obj.(*LTable); ok && tb.Metatable == LNil {
-		if !tb.RawSet(key, value) {
-			ls.RaiseError("attempt to modify Immutable table")
-		}
+		ls.RawSet(tb, key, value)
 		return
 	}
 
@@ -1197,9 +1195,7 @@ func (ls *LState) setField(obj LValue, key LValue, value LValue) {
 		tb, istable := curobj.(*LTable)
 		if istable {
 			if tb.RawGet(key) != LNil {
-				if !tb.RawSet(key, value) {
-					ls.RaiseError("attempt to modify Immutable table")
-				}
+				ls.RawSet(tb, key, value)
 				return
 			}
 		}
@@ -1208,9 +1204,7 @@ func (ls *LState) setField(obj LValue, key LValue, value LValue) {
 			if !istable {
 				ls.RaiseError("attempt to index a non-table object(%v) with key '%s'", curobj.Type().String(), key.String())
 			}
-			if !tb.RawSet(key, value) {
-				ls.RaiseError("attempt to modify Immutable table")
-			}
+			ls.RawSet(tb, key, value)
 			return
 		}
 		if metaindex.Type() == LTFunction {
