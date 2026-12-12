@@ -97,17 +97,16 @@ func tableRemove(L *LState) int {
 		}
 	}
 
-	var removed LValue
-	var success bool
-	if pos == 0 {
-		removed = tbl.RawGetInt(0)
-		success = tbl.RawSetInt(0, LNil)
-	} else {
-		removed, success = tbl.Remove(int(pos))
-	}
-	if !success {
+	if tbl.Immutable {
 		L.RaiseError("attempt to remove from Immutable table")
 		return 0
+	}
+	var removed LValue
+	if pos == 0 {
+		removed = tbl.RawGetInt(0)
+		tbl.RawSetInt(0, LNil)
+	} else {
+		removed = tbl.removeMutable(int(pos), int(size))
 	}
 	L.Push(removed)
 	return 1
@@ -146,10 +145,11 @@ func tableInsert(L *LState) int {
 		success = tbl.Append(L.Get(2))
 	case 3:
 		pos := checkInteger(L, 2)
-		if pos < 1 || pos > LInteger(tbl.Len())+1 {
+		size := tbl.Len()
+		if pos < 1 || pos > LInteger(size)+1 {
 			L.ArgError(2, "position out of bounds")
 		}
-		success = tbl.Insert(int(pos), L.Get(3))
+		success = !tbl.Immutable && tbl.insertMutable(int(pos), L.Get(3), size)
 	default:
 		L.RaiseError("wrong number of arguments to 'insert'")
 	}
