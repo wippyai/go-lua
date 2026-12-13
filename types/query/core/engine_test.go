@@ -3,7 +3,9 @@ package core
 import (
 	"testing"
 
+	"github.com/wippyai/go-lua/types/contract"
 	"github.com/wippyai/go-lua/types/db"
+	"github.com/wippyai/go-lua/types/effect"
 	"github.com/wippyai/go-lua/types/kind"
 	"github.com/wippyai/go-lua/types/typ"
 )
@@ -175,5 +177,21 @@ func TestEngine_Callable_NonFunction(t *testing.T) {
 	_, ok := e.Callable(nil, typ.String)
 	if ok {
 		t.Error("string should not be callable")
+	}
+}
+
+func TestEngineFieldKeepsCallableContractForEachRecord(t *testing.T) {
+	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}} {
+		engine := NewEngine()
+		ctx := db.NewQueryContext(db.New())
+		for _, fn := range order {
+			record := typ.NewRecord().Field("run", fn).Build()
+			field, ok := engine.Field(ctx, record, "run")
+			if !ok || !contract.ExtractSpec(fn).Equals(contract.ExtractSpec(field)) {
+				t.Errorf("field lookup returned a different function for a record with contract %v", fn.Spec)
+			}
+		}
 	}
 }

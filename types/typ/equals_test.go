@@ -490,3 +490,45 @@ func TestTypeEqualsDeepAliasFunctionSignature(t *testing.T) {
 		t.Fatalf("expected deep alias signatures to be equal:\nleft:  %s\nright: %s", FormatShort(a), FormatShort(b))
 	}
 }
+
+func TestCallableAlternativeEquality(t *testing.T) {
+	plain := Func().Returns(String).Build()
+	effectful := Func().Returns(String).Effects(mockEffect{}).Build()
+	for _, tc := range []struct {
+		name string
+		wrap func(*Function) Type
+	}{
+		{"direct", func(fn *Function) Type { return fn }},
+		{"field", func(fn *Function) Type { return NewRecord().Field("f", fn).Build() }},
+		{"interface", func(fn *Function) Type { return NewInterface("I", []Method{{Name: "f", Type: fn}}) }},
+		{"metatable", func(fn *Function) Type {
+			return NewRecord().Metatable(NewRecord().Field("__call", fn).Build()).Build()
+		}},
+		{"recursive", func(fn *Function) Type {
+			return NewRecursive("Node", func(self Type) Type {
+				return NewRecord().Field("child", self).Field("f", fn).Build()
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := tc.wrap(plain), tc.wrap(effectful)
+			if !TypeEquals(a, b) {
+				t.Fatal("call effects changed structural signature equality")
+			}
+			if SameAlternative(a, b) || SameAlternative(b, a) {
+				t.Fatal("different effects collapsed at a join")
+			}
+			if !SameAlternative(b, tc.wrap(effectful)) {
+				t.Fatal("same effects produced distinct alternatives")
+			}
+		})
+	}
+}
+
+func TestAlternativeEqualityIgnoresUnionOrderForEqualSignatures(t *testing.T) {
+	a := Func().Returns(String).Build()
+	b := Func().Returns(String).Effects(mockEffect{}).Build()
+	if !SameAlternative(NewUnion(a, b), NewUnion(b, a)) {
+		t.Fatal("the same two alternatives in reverse order compared unequal")
+	}
+}

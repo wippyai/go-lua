@@ -58,7 +58,7 @@ func Types(types ...typ.Type) typ.Type {
 	first := filtered[0]
 	allEqual := true
 	for i := 1; i < len(filtered); i++ {
-		if !typ.TypeEquals(first, filtered[i]) {
+		if !typ.SameAlternative(first, filtered[i]) {
 			allEqual = false
 			break
 		}
@@ -408,7 +408,7 @@ func sameRecordFieldSignature(a, b *typ.Record) bool {
 		if af.Name != bf.Name || af.Optional != bf.Optional || af.InferredPresence != bf.InferredPresence || af.Readonly != bf.Readonly {
 			return false
 		}
-		if !typ.TypeEquals(af.Type, bf.Type) {
+		if !typ.SameAlternative(af.Type, bf.Type) {
 			return false
 		}
 	}

@@ -1,0 +1,79 @@
+package regression
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	lua "github.com/wippyai/go-lua"
+	"github.com/wippyai/go-lua/compiler/check"
+	"github.com/wippyai/go-lua/compiler/check/tests/testutil"
+	"github.com/wippyai/go-lua/types/contract"
+	"github.com/wippyai/go-lua/types/effect"
+	"github.com/wippyai/go-lua/types/io"
+	"github.com/wippyai/go-lua/types/typ"
+)
+
+func TestSelectedFunctionOnlyKeepsSharedErrorContract(t *testing.T) {
+	fn := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	errorReturn := contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1})
+	checked := fn.WithSpec(errorReturn)
+	other := fn.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	m := io.NewManifest("batch")
+	m.SetExport(typ.NewRecord().Field("run", checked).Field("loose", fn).Field("other", other).
+		Field("selected", typ.NewUnion(checked, fn)).Field("reversed", typ.NewUnion(fn, checked)).Build())
+	const program = `local batch = require("batch")
+local function use(flag: boolean)
+    %s
+    local value, problem = f()
+    if problem then return 0 end
+    local n: number = value
+    return n + 1
+end
+return use(false)`
+	for _, tc := range []struct {
+		name, selection string
+		wantError       bool
+	}{
+		{"checked first", "local f = flag and batch.run or batch.loose", true},
+		{"checked last", "local f = flag and batch.loose or batch.run", true},
+		{"both checked", "local f = flag and batch.run or batch.other", false},
+		{"imported union", "local f = batch.selected", true},
+		{"imported union reversed", "local f = batch.reversed", true},
+		{"record", "local f = (flag and {call=batch.run} or {call=batch.loose}).call", true},
+		{"record reversed", "local f = (flag and {call=batch.loose} or {call=batch.run}).call", true},
+		{"conditional assignment", "local f = batch.run; if flag then f = batch.loose end", true},
+		{"conditional assignment reversed", "local f = batch.loose; if flag then f = batch.run end", true},
+		{"array", "local f = (flag and {batch.run} or {batch.loose})[1]", true},
+		{"both checked array", "local f = (flag and {batch.run} or {batch.other})[1]", false},
+		{"returned function", "local function pick() if flag then return batch.run else return batch.loose end end; local f = pick()", true},
+		{"both checked return", "local function pick() if flag then return batch.run else return batch.other end end; local f = pick()", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := fmt.Sprintf(program, tc.selection)
+			if tc.name == "checked first" {
+				vm := lua.NewState()
+				defer vm.Close()
+				err := vm.DoString(`require = function()
+    return {run = function() return 1, nil end, loose = function() return nil, nil end}
+end`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := vm.DoString(source); err == nil || !strings.Contains(err.Error(), "between nil and number") {
+					t.Fatalf("expected arithmetic on nil, got %v", err)
+				}
+			}
+			result := testutil.Check(source, testutil.WithStdlib(), testutil.WithManifest("batch", m),
+				testutil.WithCheckOptions(check.Options{Strict: true}))
+			errors := testutil.ErrorMessages(result.Diagnostics)
+			if tc.wantError {
+				if len(errors) != 1 || errors[0] != "cannot assign number? to number" {
+					t.Fatalf("expected an optional result diagnostic, got %v", errors)
+				}
+			} else if len(errors) != 0 {
+				t.Fatalf("both alternatives guarantee the result: %v", errors)
+			}
+		})
+	}
+}

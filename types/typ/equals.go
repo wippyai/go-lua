@@ -1,6 +1,7 @@
 package typ
 
 import (
+	"maps"
 	"reflect"
 	"unsafe"
 
@@ -16,11 +17,23 @@ import (
 //
 // Aliases are transparent: compares through to their targets.
 func TypeEquals(a, b Type) bool {
-	guard := NewGuard()
-	return typeEqualsGuard(a, b, guard, nil)
+	return structuralEquality.compare(a, b, NewGuard(), nil)
 }
 
-func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
+// SameAlternative reports whether choosing either value yields the same type
+// and callable behavior. Flow joins use it before discarding an alternative.
+func SameAlternative(a, b Type) bool {
+	return alternativeEquality.compare(a, b, NewGuard(), nil)
+}
+
+type equalityMode bool
+
+const (
+	structuralEquality  equalityMode = false
+	alternativeEquality equalityMode = true
+)
+
+func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
 	a = unwrapAliasForEquals(a, guard)
 	b = unwrapAliasForEquals(b, guard)
 
@@ -80,53 +93,40 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 	switch va := a.(type) {
 	case *Optional:
 		vb, ok := b.(*Optional)
-		return ok && typeEqualsGuard(va.Inner, vb.Inner, next, seen)
+		return ok && mode.compare(va.Inner, vb.Inner, next, seen)
 	case *Union:
 		vb, ok := b.(*Union)
-		if !ok || len(va.Members) != len(vb.Members) {
-			return false
-		}
-		for i, m := range va.Members {
-			if !typeEqualsGuard(m, vb.Members[i], next, seen) {
-				return false
-			}
-		}
-		return true
+		return ok && mode.equalMembers(va.Members, vb.Members, next, seen)
 	case *Intersection:
 		vb, ok := b.(*Intersection)
-		if !ok || len(va.Members) != len(vb.Members) {
-			return false
-		}
-		for i, m := range va.Members {
-			if !typeEqualsGuard(m, vb.Members[i], next, seen) {
-				return false
-			}
-		}
-		return true
+		return ok && mode.equalMembers(va.Members, vb.Members, next, seen)
 	case *Tuple:
 		vb, ok := b.(*Tuple)
 		if !ok || len(va.Elements) != len(vb.Elements) {
 			return false
 		}
 		for i, e := range va.Elements {
-			if !typeEqualsGuard(e, vb.Elements[i], next, seen) {
+			if !mode.compare(e, vb.Elements[i], next, seen) {
 				return false
 			}
 		}
 		return true
 	case *Array:
 		vb, ok := b.(*Array)
-		return ok && va.InferredPresence == vb.InferredPresence && va.ExplicitNilWrite == vb.ExplicitNilWrite && typeEqualsGuard(va.Element, vb.Element, next, seen)
+		return ok && va.InferredPresence == vb.InferredPresence && va.ExplicitNilWrite == vb.ExplicitNilWrite && mode.compare(va.Element, vb.Element, next, seen)
 	case *Map:
 		vb, ok := b.(*Map)
 		return ok &&
 			va.InferredPresence == vb.InferredPresence &&
 			va.ExplicitNilWrite == vb.ExplicitNilWrite &&
-			typeEqualsGuard(va.Key, vb.Key, next, seen) &&
-			typeEqualsGuard(va.Value, vb.Value, next, seen)
+			mode.compare(va.Key, vb.Key, next, seen) &&
+			mode.compare(va.Value, vb.Value, next, seen)
 	case *Record:
 		vb, ok := b.(*Record)
 		if !ok || va.Open != vb.Open || va.Complete != vb.Complete || va.Declared != vb.Declared || va.MapInferredPresence != vb.MapInferredPresence || va.MapExplicitNilWrite != vb.MapExplicitNilWrite || len(va.Fields) != len(vb.Fields) {
+			return false
+		}
+		if mode == alternativeEquality && !mode.compare(va.Metatable, vb.Metatable, next, seen) {
 			return false
 		}
 		for i, f := range va.Fields {
@@ -134,7 +134,7 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 			if f.Name != fb.Name || f.Optional != fb.Optional || f.InferredPresence != fb.InferredPresence || f.Readonly != fb.Readonly {
 				return false
 			}
-			if !typeEqualsGuard(f.Type, fb.Type, next, seen) {
+			if !mode.compare(f.Type, fb.Type, next, seen) {
 				return false
 			}
 		}
@@ -142,10 +142,10 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 			return false
 		}
 		if va.HasMapComponent() {
-			if !typeEqualsGuard(va.MapKey, vb.MapKey, next, seen) {
+			if !mode.compare(va.MapKey, vb.MapKey, next, seen) {
 				return false
 			}
-			if !typeEqualsGuard(va.MapValue, vb.MapValue, next, seen) {
+			if !mode.compare(va.MapValue, vb.MapValue, next, seen) {
 				return false
 			}
 		}
@@ -155,8 +155,12 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 		if !ok || len(va.TypeParams) != len(vb.TypeParams) {
 			return false
 		}
+		if mode == alternativeEquality && (!equalBehavior(va.Spec, vb.Spec) ||
+			!equalBehavior(va.Effects, vb.Effects) || !equalBehavior(va.Refinement, vb.Refinement)) {
+			return false
+		}
 		for i, tp := range va.TypeParams {
-			if !typeEqualsGuard(tp, vb.TypeParams[i], next, seen) {
+			if !mode.compare(tp, vb.TypeParams[i], next, seen) {
 				return false
 			}
 		}
@@ -168,18 +172,30 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 			if p.Optional != pb.Optional {
 				return false
 			}
-			if !typeEqualsGuard(p.Type, pb.Type, next, seen) {
+			if !mode.compare(p.Type, pb.Type, next, seen) {
 				return false
 			}
 		}
 		if (va.Variadic == nil) != (vb.Variadic == nil) {
 			return false
 		}
-		if va.Variadic != nil && !typeEqualsGuard(va.Variadic, vb.Variadic, next, seen) {
+		if va.Variadic != nil && !mode.compare(va.Variadic, vb.Variadic, next, seen) {
 			return false
 		}
 		for i, r := range va.Returns {
-			if !typeEqualsGuard(r, vb.Returns[i], next, seen) {
+			if !mode.compare(r, vb.Returns[i], next, seen) {
+				return false
+			}
+		}
+		return true
+	case *Interface:
+		vb, ok := b.(*Interface)
+		if !ok || va.Name != vb.Name || len(va.Methods) != len(vb.Methods) {
+			return false
+		}
+		for i, method := range va.Methods {
+			other := vb.Methods[i]
+			if method.Name != other.Name || !mode.compare(method.Type, other.Type, next, seen) {
 				return false
 			}
 		}
@@ -200,14 +216,14 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 		if (va.Body == nil) != (vb.Body == nil) {
 			return false
 		}
-		return va.Body == nil || typeEqualsGuard(va.Body, vb.Body, next, seen)
+		return va.Body == nil || mode.compare(va.Body, vb.Body, next, seen)
 	case *Instantiated:
 		vb, ok := b.(*Instantiated)
-		if !ok || !typeEqualsGuard(va.Generic, vb.Generic, next, seen) || len(va.TypeArgs) != len(vb.TypeArgs) {
+		if !ok || !mode.compare(va.Generic, vb.Generic, next, seen) || len(va.TypeArgs) != len(vb.TypeArgs) {
 			return false
 		}
 		for i, arg := range va.TypeArgs {
-			if !typeEqualsGuard(arg, vb.TypeArgs[i], next, seen) {
+			if !mode.compare(arg, vb.TypeArgs[i], next, seen) {
 				return false
 			}
 		}
@@ -217,7 +233,7 @@ func typeEqualsGuard(a, b Type, guard internal.RecursionGuard, seen map[typePair
 		if !ok {
 			return false
 		}
-		return typeEqualsGuard(va.Body, vb.Body, next, seen)
+		return mode.compare(va.Body, vb.Body, next, seen)
 	default:
 		return a.Equals(b)
 	}
@@ -297,4 +313,57 @@ func typeStringGuard(t Type, guard internal.RecursionGuard) string {
 	return WithGuard(t, guard, "...", func(internal.RecursionGuard) string {
 		return t.String()
 	})
+}
+
+func equalBehavior(a, b internal.Equaler) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equals(b)
+}
+
+// Union and intersection members are sorted by structural hash. Functions with
+// exactly the same signature can tie even when their behavior differs.
+func (mode equalityMode) equalMembers(a, b []Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); {
+		end := i + 1
+		if mode == alternativeEquality && end < len(a) {
+			h := a[i].Hash()
+			for end < len(a) && a[end].Hash() == h && b[end].Hash() == h && b[i].Hash() == h {
+				end++
+			}
+		}
+		if end == i+1 {
+			if !mode.compare(a[i], b[i], guard, seen) {
+				return false
+			}
+		} else if !mode.matchHashGroup(a[i:end], b[i:end], guard, seen) {
+			return false
+		}
+		i = end
+	}
+	return true
+}
+
+func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
+	used := make([]bool, len(b))
+	for _, member := range a {
+		found := false
+		for j, candidate := range b {
+			// A failed candidate must not leave a coinductive equality
+			// assumption for another candidate in the same bucket.
+			if !used[j] && (member == candidate || mode.compare(member, candidate, guard, maps.Clone(seen))) {
+				used[j] = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

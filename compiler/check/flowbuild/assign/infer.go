@@ -1242,7 +1242,7 @@ func typeContains(haystack, needle typ.Type) bool {
 		return false
 	}
 	return typeContainsMatch(haystack, func(node typ.Type) bool {
-		return typ.TypeEquals(node, needle)
+		return typ.SameAlternative(node, needle)
 	})
 }
 
