@@ -107,11 +107,31 @@ func coResume(L *LState) int {
 	top := L.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone
-	L.runChild(th)
+	L.runChild(th, nil)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}
 	return coResumePropagate(L, th, top)
+}
+
+// Only the VM uses this context type to forward a suspended host operation.
+type forwardedSystemYield *LState
+
+// A forwarded yield belongs to the child that issued it. Re-enter that child
+// through the normal resume continuation so its own protected calls run first.
+func forwardResumeError(parent *LState, failure LValue) bool {
+	ext := parent.getFrameExt(parent.currentFrame)
+	if ext == nil {
+		return false
+	}
+	child, ok := ext.ContinuationCtx.(forwardedSystemYield)
+	if !ok {
+		return false
+	}
+	ext.Continuation = func(l *LState, _ any, _ ResumeState) int {
+		return resumeForwardedChild(l, child, failure)
+	}
+	return true
 }
 
 // coResumePropagate handles system yield propagation through a coroutine boundary.
@@ -150,7 +170,7 @@ func coResumePropagate(L *LState, th *LState, top int) int {
 	// Install continuation so the next resume re-enters the inner thread.
 	ext := L.setFrameExt(L.currentFrame)
 	ext.Continuation = coResumeContinuation
-	ext.ContinuationCtx = th
+	ext.ContinuationCtx = forwardedSystemYield(th)
 
 	// callGFunction checks L.yieldState and skips switchToParentThread when set,
 	// preserving the frame on the stack.
@@ -160,8 +180,10 @@ func coResumePropagate(L *LState, th *LState, top int) int {
 // coResumeContinuation re-resumes the inner thread after a system yield was
 // propagated through this coroutine boundary. Resume values are on L's stack.
 func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
-	th := ctx.(*LState)
+	return resumeForwardedChild(L, ctx.(forwardedSystemYield), nil)
+}
 
+func resumeForwardedChild(L *LState, th *LState, failure LValue) int {
 	th.Parent = L
 	L.G.CurrentThread = th
 	nargs := L.GetTop()
@@ -170,7 +192,7 @@ func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
 	th.yieldState = yieldNone
 
 	top := L.GetTop()
-	L.runChild(th)
+	L.runChild(th, failure)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}

@@ -2024,11 +2024,11 @@ func (ls *LState) activeThread(th *LState) bool {
 
 // runChild marks the resumer as normal for the lifetime of the call. Restore
 // its previous state on yield, completion and panic, including reentrant Go calls.
-func (ls *LState) runChild(th *LState) {
+func (ls *LState) runChild(th *LState, failure LValue) {
 	previous := ls.waitingOnResume
 	ls.waitingOnResume = true
 	defer func() { ls.waitingOnResume = previous }()
-	threadRun(th)
+	threadRun(th, failure)
 }
 
 func (ls *LState) Status(th *LState) string {
@@ -2093,7 +2093,7 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th)
+	ls.runChild(th, nil)
 	haserror := LVIsFalse(ls.Get(top + 1))
 	ret := make([]LValue, 0, ls.GetTop())
 	for idx := top + 2; idx <= ls.GetTop(); idx++ {
@@ -2128,6 +2128,20 @@ func (ls *LState) Yield(values ...LValue) int {
 // ResumeInto is like Resume but uses a pre-allocated buffer for return values.
 // This avoids allocations in the hot path.
 func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ...LValue) (ResumeState, []LValue, error) {
+	return ls.resumeInto(th, fn, retBuf, args, nil)
+}
+
+// ResumeErrorInto resumes a suspended system yield by raising cause at the
+// yielding call. Protected calls and nested coroutines observe Lua's normal
+// error boundaries. retBuf may be reused as in ResumeInto.
+func (ls *LState) ResumeErrorInto(th *LState, retBuf []LValue, cause LValue) (ResumeState, []LValue, error) {
+	if th == nil || th.G != ls.G || th.yieldState != yieldSystem || cause == nil {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "expected a suspended system yield and a Lua error value")
+	}
+	return ls.resumeInto(th, nil, retBuf, nil, cause)
+}
+
+func (ls *LState) resumeInto(th *LState, fn *LFunction, retBuf, args []LValue, failure LValue) (ResumeState, []LValue, error) {
 	if ls.activeThread(th) {
 		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
 	}
@@ -2177,7 +2191,7 @@ func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ..
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th)
+	ls.runChild(th, failure)
 	haserror := LVIsFalse(ls.Get(top + 1))
 
 	// Reuse provided buffer if possible
