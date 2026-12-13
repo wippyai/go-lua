@@ -415,20 +415,17 @@ func collectInferredTypes(
 		var overlayScratch api.SpecTypes
 		for iter := 0; iter < maxInferIterations; iter++ {
 			changed := false
+			// Every source reads the previous round's evidence. A partial
+			// assignment must be computed again from those inputs, including
+			// pending slots nested inside a table or callable.
+			overlayScratch = mergeSpecTypesSoftInto(overlayScratch, inferred, specTypes)
 			previous := make(api.SpecTypes, len(sccSyms))
 			for _, sym := range sccSyms {
 				previous[sym] = inferred[sym]
-				// This round re-reads every value the previous round read
-				// while pending, so its result supersedes those alternatives.
 				if t, ok := inferred[sym]; ok && !typ.IsFinal(t) {
-					if evidence := typ.DropPendingAlternatives(t); evidence != nil {
-						inferred[sym] = evidence
-					} else {
-						delete(inferred, sym)
-					}
+					delete(inferred, sym)
 				}
 			}
-			overlayScratch = mergeSpecTypesSoftInto(overlayScratch, inferred, specTypes)
 			overlay := overlayScratch
 
 			wrappedSynth := synthWithInferenceOverlay(synthAPI, overlay, paramSet, annotated, bindings, inputs, callCtx, typeOps, preflowBranchSolution, synth)
