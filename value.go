@@ -234,7 +234,8 @@ type LState struct {
 	stack           callFrameStack
 	currentFrame    *callFrame
 	wrapped         bool
-	waitingOnResume bool // executing a child synchronously through resume
+	waitingOnResume bool          // executing a child synchronously through resume
+	forwardedTo     *callFrameExt // Continuation waiting for this particular system yield.
 	uvcache         *Upvalue
 	mainLoop        func(*LState, *callFrame)
 	ctx             context.Context

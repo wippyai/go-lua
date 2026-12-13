@@ -2791,7 +2791,7 @@ func resumeYieldedGoFunction(L *LState, _ any, _ ResumeState) int {
 	return L.GetTop()
 }
 
-func threadRun(L *LState) {
+func threadRun(L *LState, failure LValue) {
 	if L.stack.IsEmpty() {
 		return
 	}
@@ -2818,7 +2818,7 @@ func threadRun(L *LState) {
 			if handleProtectedError(L, lv, rcv) {
 				// Error was handled by a protected call, continue execution
 				// Recursive call sets up new defer/recover for subsequent errors
-				threadRun(L)
+				threadRun(L, nil)
 				return
 			}
 
@@ -2842,6 +2842,9 @@ func threadRun(L *LState) {
 			}
 		}
 	}()
+	if failure != nil && !forwardResumeError(L, failure) {
+		panic(newApiError(ApiErrorRun, failure))
+	}
 	L.mainLoop(L, nil)
 }
 
