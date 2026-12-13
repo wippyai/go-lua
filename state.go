@@ -179,6 +179,14 @@ const (
 	blockAllYields
 )
 
+// A synchronous library call must finish before its Go caller can consume
+// the callback's return values. Restore the enclosing boundary even on error.
+func (ls *LState) blockCallbackYields() func() {
+	previous := ls.yieldBarrier
+	ls.yieldBarrier = blockAllYields
+	return func() { ls.yieldBarrier = previous }
+}
+
 // callFrameExt holds rarely-used fields for protected calls and continuations.
 // Allocated lazily only when needed.
 type callFrameExt struct {
