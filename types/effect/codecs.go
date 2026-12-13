@@ -355,9 +355,10 @@ func (lengthChangeCodec) Decode(r Reader) (Label, error) {
 
 // Transform encoding tags
 const (
-	transformUnchanged    = 0
-	transformElementUnion = 1
-	transformToArray      = 2
+	transformUnchanged             = 0
+	transformElementUnion          = 1
+	transformToArray               = 2
+	transformContainerElementUnion = 3
 )
 
 func writeTransform(w Writer, t TypeTransform) error {
@@ -403,6 +404,16 @@ func readTransform(r Reader) (TypeTransform, error) {
 		}
 
 		return ElementUnion{Source: ParamRef{Index: int(idx)}}, nil
+	case transformContainerElementUnion:
+		container, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		value, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		return ContainerElementUnion{Container: ParamRef{Index: int(container)}, Value: ParamRef{Index: int(value)}}, nil
 	case transformToArray:
 		idx, err := r.ReadInt32()
 		if err != nil {

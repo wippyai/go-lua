@@ -925,6 +925,25 @@ func TestWriteReadTransform(t *testing.T) {
 	}
 }
 
+// The reader must consume both parameter indices and stop at the next field.
+func TestReadContainerElementUnion(t *testing.T) {
+	wire := []byte{3, 2, 0, 0, 0, 5, 0, 0, 0, 99}
+	r := newMockReader(wire)
+	got, err := readTransform(r)
+	want := ContainerElementUnion{Container: ParamRef{Index: 2}, Value: ParamRef{Index: 5}}
+	if err != nil || got != want {
+		t.Fatalf("transform = %v, %v; want %v", got, err, want)
+	}
+	if next, err := r.ReadByte(); err != nil || next != 99 {
+		t.Fatalf("next field = %d, %v", next, err)
+	}
+	for _, n := range []int{1, 5} {
+		if _, err := readTransform(newMockReader(wire[:n])); err == nil {
+			t.Fatalf("decoded a truncated transform of %d bytes", n)
+		}
+	}
+}
+
 func TestWriteReadReturnType(t *testing.T) {
 	tests := []struct {
 		name string
