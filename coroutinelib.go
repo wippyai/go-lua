@@ -107,11 +107,22 @@ func coResume(L *LState) int {
 	top := L.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone
-	L.runChild(th)
+	runCoroutineChild(L, th)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}
 	return coResumePropagate(L, th, top)
+}
+
+// Only coroutine.resume and wrap forward a child's system yield to the
+// parent's resumer. Explicit Go Resume calls own their child's yield.
+func runCoroutineChild(parent, child *LState) {
+	if parent.yieldBarrier != allowYields && parent.Parent != nil {
+		saved := child.yieldBarrier
+		child.yieldBarrier = blockSystemYields
+		defer func() { child.yieldBarrier = saved }()
+	}
+	parent.runChild(child)
 }
 
 // coResumePropagate handles system yield propagation through a coroutine boundary.
@@ -170,7 +181,7 @@ func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
 	th.yieldState = yieldNone
 
 	top := L.GetTop()
-	L.runChild(th)
+	runCoroutineChild(L, th)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}

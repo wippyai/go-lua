@@ -169,6 +169,16 @@ const (
 	yieldUser   uint8 = 2 // coroutine.yield (caught by the immediate resumer)
 )
 
+// A synchronous native callback cannot suspend its Go caller. User yields in a
+// nested coroutine return to the callback, while system yields cross it.
+type yieldBarrier uint8
+
+const (
+	allowYields yieldBarrier = iota
+	blockSystemYields
+	blockAllYields
+)
+
 // callFrameExt holds rarely-used fields for protected calls and continuations.
 // Allocated lazily only when needed.
 type callFrameExt struct {

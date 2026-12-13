@@ -42,6 +42,7 @@ func resetLState(ls *LState) {
 	ls.Env = nil
 	ls.G = nil
 	ls.wrapped = false
+	ls.yieldBarrier = allowYields
 	ls.yieldState = yieldNone
 	ls.resumeTop = 0
 	ls.clearYieldContinuation()

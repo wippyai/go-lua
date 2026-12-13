@@ -178,6 +178,10 @@ func strGsub(L *LState) int {
 		L.Push(LInteger(0))
 		return 2
 	}
+	// Replacement functions and table lookups run synchronously on this Go stack.
+	previous := L.yieldBarrier
+	L.yieldBarrier = blockAllYields
+	defer func() { L.yieldBarrier = previous }()
 	switch lv := repl.(type) {
 	case LString, LNumber, LInteger:
 		L.Push(LString(strGsubStr(L, str, LVAsString(lv), mds)))
