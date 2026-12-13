@@ -234,3 +234,45 @@ func checkForwardedCompletion(t *testing.T, originalCall, currentCall, first, se
 		t.Fatalf("current operation: %v", values)
 	}
 }
+
+func TestResumeErrorIntoForwardedCallbackBoundary(t *testing.T) {
+	l := NewState()
+	defer l.Close()
+	l.SetGlobal("host", LGoFunc(func(l *LState) int { return l.Yield(l.Get(1)) }))
+	fn, err := l.LoadString(`
+		local function handler(cause)
+			local child = coroutine.create(function()
+				coroutine.yield("local")
+				return host("must not escape")
+			end)
+			local ok, first = coroutine.resume(child)
+			assert(ok and first == "local")
+			local resumed, message = coroutine.resume(child)
+			assert(not resumed and string.find(message, "yield", 1, true))
+			return cause
+		end
+		local wrap = coroutine.wrap(function()
+			local ok, err = xpcall(function() return host("request") end, handler)
+			assert(not ok and err == "failed")
+			return host("next")
+		end)
+		return wrap()
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	co := l.NewThreadWithContext(context.Background())
+	defer co.Close()
+	state, values, err := l.ResumeInto(co, fn, nil)
+	if err != nil || state != ResumeYield || len(values) != 1 || values[0] != LString("request") {
+		t.Fatalf("first request = %v %v %v", state, values, err)
+	}
+	state, values, err = l.ResumeErrorInto(co, values, LString("failed"))
+	if err != nil || state != ResumeYield || len(values) != 1 || values[0] != LString("next") {
+		t.Fatalf("request after handler = %v %v %v", state, values, err)
+	}
+	state, values, err = l.ResumeInto(co, nil, values, LFalse)
+	if err != nil || state != ResumeOK || len(values) != 1 || values[0] != LFalse {
+		t.Fatalf("completion = %v %v %v", state, values, err)
+	}
+}

@@ -416,19 +416,30 @@ func collectInferredTypes(
 		for iter := 0; iter < maxInferIterations; iter++ {
 			changed := false
 			previous := make(api.SpecTypes, len(sccSyms))
+			var partial []cfg.SymbolID
 			for _, sym := range sccSyms {
-				previous[sym] = inferred[sym]
-				// This round re-reads every value the previous round read
-				// while pending, so its result supersedes those alternatives.
-				if t, ok := inferred[sym]; ok && !typ.IsFinal(t) {
-					if evidence := typ.DropPendingAlternatives(t); evidence != nil {
-						inferred[sym] = evidence
-					} else {
-						delete(inferred, sym)
-					}
+				t := inferred[sym]
+				previous[sym] = t
+				if t == nil || typ.IsFinal(t) {
+					continue
+				}
+				evidence := typ.DropPendingAlternatives(t)
+				if evidence == nil {
+					delete(inferred, sym)
+					continue
+				}
+				inferred[sym] = evidence
+				if !typ.IsFinal(evidence) {
+					partial = append(partial, sym)
 				}
 			}
 			overlayScratch = mergeSpecTypesSoftInto(overlayScratch, inferred, specTypes)
+			// A record with a pending field can inform reads in this round.
+			// Recompute it from its sources so its old field does not survive
+			// as a second alternative after the concrete value becomes known.
+			for _, sym := range partial {
+				delete(inferred, sym)
+			}
 			overlay := overlayScratch
 
 			wrappedSynth := synthWithInferenceOverlay(synthAPI, overlay, paramSet, annotated, bindings, inputs, callCtx, typeOps, preflowBranchSolution, synth)

@@ -34,6 +34,8 @@ func tableSort(L *LState) int {
 	if L.GetTop() != 1 {
 		sorter.Fn = L.CheckFunction(2)
 	}
+	restore := L.blockCallbackYields()
+	defer restore()
 	sort.Sort(sorter)
 	return 0
 }

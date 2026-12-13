@@ -169,6 +169,24 @@ const (
 	yieldUser   uint8 = 2 // coroutine.yield (caught by the immediate resumer)
 )
 
+// A synchronous native callback cannot suspend its Go caller. User yields in a
+// nested coroutine return to the callback, while system yields cross it.
+type yieldBarrier uint8
+
+const (
+	allowYields yieldBarrier = iota
+	blockSystemYields
+	blockAllYields
+)
+
+// A synchronous library call must finish before its Go caller can consume
+// the callback's return values. Restore the enclosing boundary even on error.
+func (ls *LState) blockCallbackYields() func() {
+	previous := ls.yieldBarrier
+	ls.yieldBarrier = blockAllYields
+	return func() { ls.yieldBarrier = previous }
+}
+
 // callFrameExt holds rarely-used fields for protected calls and continuations.
 // Allocated lazily only when needed.
 type callFrameExt struct {
@@ -1894,6 +1912,13 @@ func (ls *LState) CallK(nargs, nret int, cont LGContinuation, ctx any) {
 	}
 }
 
+// A message handler runs synchronously, even when the protected body can yield.
+func (ls *LState) callMessageHandler() {
+	restore := ls.blockCallbackYields()
+	defer restore()
+	ls.Call(1, 1)
+}
+
 func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 	err = nil
 	sp := ls.stack.Sp()
@@ -1939,7 +1964,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 						ls.reg.SetTop(base)
 					}
 				}()
-				ls.Call(1, 1)
+				ls.callMessageHandler()
 				err = newApiError(ApiErrorError, ls.Get(-1))
 			} else if len(err.(*ApiError).StackTrace) == 0 {
 				err.(*ApiError).StackTrace = ls.stackTrace(0)

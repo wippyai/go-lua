@@ -2698,6 +2698,9 @@ func callGFunction(L *LState, tailcall bool) bool {
 		// Subsequent Go functions returning -1 (pcall, xpcall, coResume) detect
 		// the yield via yieldState and propagate it without a second thread switch.
 		if L.yieldState == yieldNone {
+			if L.yieldBarrier == blockAllYields || (L.yieldBarrier == blockSystemYields && gfnret != -2) {
+				L.RaiseError("attempt to yield across a native-call boundary")
+			}
 			if L.Parent != nil && L.stack.Sp() == 1 {
 				preserveSoleGoYield(L)
 			} else {
@@ -2892,7 +2895,11 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 			if errFunc != nil {
 				L.Push(errFunc)
 				L.Push(errValue)
-				err := L.PCall(1, 1, nil)
+				err := func() error {
+					restore := L.blockCallbackYields()
+					defer restore()
+					return L.PCall(1, 1, nil)
+				}()
 				if err == nil {
 					errValue = L.Get(-1)
 					L.Pop(1)
