@@ -1,9 +1,11 @@
 package regression
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	lua "github.com/wippyai/go-lua"
 	"github.com/wippyai/go-lua/compiler/check"
 	"github.com/wippyai/go-lua/compiler/check/tests/testutil"
 )
@@ -63,5 +65,58 @@ func TestNilValuedExtraFieldSatisfiesMap(t *testing.T) {
 				t.Errorf("strict=%v source=%s: %v", strict, source, testutil.ErrorMessages(result.Errors))
 			}
 		}
+	}
+}
+
+func TestGenericForIteratorCanMutateImportedTable(t *testing.T) {
+	const module = `return setmetatable({NAME = "first"}, {
+    __call = function(self: any)
+        self.NAME = "second"
+        return nil
+    end,
+})`
+	exported := testutil.CheckAndExport(module, "names", testutil.WithStdlib())
+	if exported.HasError() {
+		t.Fatal(testutil.ErrorMessages(exported.Errors))
+	}
+	for _, tc := range []struct {
+		name, iteratorBody, inputs, want string
+	}{
+		{"generator", "", "names", "second"},
+		{"state", "state.NAME = 'second'", "advance, names, nil", "second"},
+		{"initial control", "control.NAME = 'second'", "advance, nil, names", "second"},
+		{"nested state", "state[1].NAME = 'second'", "advance, {names}, nil", "second"},
+		{"discarded fourth input", "", "advance, nil, nil, names", "first"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := fmt.Sprintf(`local names = require("names")
+local function advance(state: any, control: any)
+    %s
+    return nil
+end
+for item in %s do end
+local actual: "first" = names.NAME
+return actual`, tc.iteratorBody, tc.inputs)
+			vm := lua.NewState()
+			defer vm.Close()
+			if err := vm.DoString("function require() " + module + " end"); err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.DoString(source); err != nil {
+				t.Fatal(err)
+			}
+			if got := vm.Get(-1).String(); got != tc.want {
+				t.Fatalf("VM returned %s, want %s", got, tc.want)
+			}
+			result := testutil.Check(source, testutil.WithStdlib(), testutil.WithManifest("names", exported.Manifest), testutil.WithCheckOptions(check.Options{Strict: true}))
+			messages := testutil.ErrorMessages(result.Diagnostics)
+			if tc.want == "first" {
+				if len(messages) != 0 {
+					t.Fatalf("unexpected diagnostics: %v", messages)
+				}
+			} else if len(messages) != 1 || !strings.Contains(messages[0], `cannot assign string to "first"`) {
+				t.Fatalf("expected a diagnostic for the stale field value, got %v", messages)
+			}
+		})
 	}
 }
