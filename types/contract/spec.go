@@ -44,6 +44,7 @@ package contract
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/effect"
@@ -171,19 +172,11 @@ type ReturnCase struct {
 
 // Equals returns true if two ReturnCase values are structurally equal.
 func (r ReturnCase) Equals(other ReturnCase) bool {
-	if !r.When.Equals(other.When) {
-		return false
-	}
+	return r.equal(other, nil)
+}
 
-	if r.Type == nil && other.Type == nil {
-		return true
-	}
-
-	if r.Type == nil || other.Type == nil {
-		return false
-	}
-
-	return r.Type.Equals(other.Type)
+func (r ReturnCase) equal(other ReturnCase, pending *nestedTypePairs) bool {
+	return r.When.Equals(other.When) && pending.equal(r.Type, other.Type)
 }
 
 // ReturnSpec describes ordered declared return cases and their default.
@@ -196,6 +189,10 @@ type ReturnSpec struct {
 
 // Equals returns true if two ReturnSpec values are structurally equal.
 func (r *ReturnSpec) Equals(other *ReturnSpec) bool {
+	return r.equal(other, nil)
+}
+
+func (r *ReturnSpec) equal(other *ReturnSpec, pending *nestedTypePairs) bool {
 	if r == nil && other == nil {
 		return true
 	}
@@ -209,20 +206,12 @@ func (r *ReturnSpec) Equals(other *ReturnSpec) bool {
 	}
 
 	for i := range r.Cases {
-		if !r.Cases[i].Equals(other.Cases[i]) {
+		if !r.Cases[i].equal(other.Cases[i], pending) {
 			return false
 		}
 	}
 
-	if r.Default == nil && other.Default == nil {
-		return true
-	}
-
-	if r.Default == nil || other.Default == nil {
-		return false
-	}
-
-	return r.Default.Equals(other.Default)
+	return pending.equal(r.Default, other.Default)
 }
 
 // WithReturnCase adds a conditional return case.
@@ -271,6 +260,41 @@ func (s *Spec) GetReturnDefault() typ.Type {
 // Equals returns true if two Specs are structurally equal.
 // Implements internal.Equaler interface for use in typ.Function.
 func (s *Spec) Equals(other any) bool {
+	return s.equal(other, nil)
+}
+
+// CompareAlternative reports whether the contract metadata agrees and returns
+// the nested type pairs that typ.SameAlternative still needs to compare.
+func (s *Spec) CompareAlternative(other typ.SpecInfo) (bool, [][2]typ.Type) {
+	var pending nestedTypePairs
+	ok := s.equal(other, &pending)
+	return ok, pending
+}
+
+type nestedTypePairs [][2]typ.Type
+
+func (pending *nestedTypePairs) equal(a, b typ.Type) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if pending == nil {
+		return a.Equals(b)
+	}
+	if reflect.ValueOf(a).Kind() == reflect.Pointer && a == b {
+		return true
+	}
+	// Scalar literals have no nested callable behavior. They are common in
+	// return cases for alternatives with identical signatures.
+	if left, ok := a.(*typ.Literal); ok {
+		if right, ok := b.(*typ.Literal); ok {
+			return typ.LiteralEquals(left, right)
+		}
+	}
+	*pending = append(*pending, [2]typ.Type{a, b})
+	return true
+}
+
+func (s *Spec) equal(other any, pending *nestedTypePairs) bool {
 	if other == nil {
 		return s == nil
 	}
@@ -309,11 +333,11 @@ func (s *Spec) Equals(other any) bool {
 		return false
 	}
 
-	if !callbacksEqual(s.Callbacks, o.Callbacks) {
+	if !callbacksEqual(s.Callbacks, o.Callbacks, pending) {
 		return false
 	}
 
-	if !returnSpecEquals(s.Return, o.Return) {
+	if !s.Return.equal(o.Return, pending) {
 		return false
 	}
 
@@ -337,7 +361,7 @@ func exprComparesEqual(a, b []constraint.ExprCompare) bool {
 	return true
 }
 
-func callbacksEqual(a, b map[int]*CallbackSpec) bool {
+func callbacksEqual(a, b map[int]*CallbackSpec, pending *nestedTypePairs) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -348,24 +372,12 @@ func callbacksEqual(a, b map[int]*CallbackSpec) bool {
 			return false
 		}
 
-		if !va.Equals(vb) {
+		if !va.equal(vb, pending) {
 			return false
 		}
 	}
 
 	return true
-}
-
-func returnSpecEquals(a, b *ReturnSpec) bool {
-	if a == nil && b == nil {
-		return true
-	}
-
-	if a == nil || b == nil {
-		return false
-	}
-
-	return a.Equals(b)
 }
 
 // String returns a string representation.
@@ -427,6 +439,10 @@ type CallbackSpec struct {
 
 // Equals returns true if two CallbackSpec values are structurally equal.
 func (c *CallbackSpec) Equals(other *CallbackSpec) bool {
+	return c.equal(other, nil)
+}
+
+func (c *CallbackSpec) equal(other *CallbackSpec, pending *nestedTypePairs) bool {
 	if c == nil && other == nil {
 		return true
 	}
@@ -442,7 +458,7 @@ func (c *CallbackSpec) Equals(other *CallbackSpec) bool {
 		return false
 	}
 
-	return envOverlayEqual(c.EnvOverlay, other.EnvOverlay)
+	return envOverlayEqual(c.EnvOverlay, other.EnvOverlay, pending)
 }
 
 // WithEnvOverlay sets callback-scoped globals.
@@ -474,7 +490,7 @@ func (c *CallbackSpec) Clone() *CallbackSpec {
 	return clone
 }
 
-func envOverlayEqual(a, b map[string]typ.Type) bool {
+func envOverlayEqual(a, b map[string]typ.Type, pending *nestedTypePairs) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -485,7 +501,7 @@ func envOverlayEqual(a, b map[string]typ.Type) bool {
 			return false
 		}
 
-		if !va.Equals(vb) {
+		if !pending.equal(va, vb) {
 			return false
 		}
 	}

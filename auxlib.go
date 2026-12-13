@@ -488,6 +488,8 @@ func (ls *LState) ToStringMeta(lv LValue) LValue {
 	meta := ls.metaOp1(lv, "__tostring")
 	switch meta.(type) {
 	case *LFunction, LGoFunc:
+		restore := ls.blockCallbackYields()
+		defer restore()
 		ls.Push(meta)
 		ls.Push(lv)
 		ls.Call(1, 1)

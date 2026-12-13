@@ -182,8 +182,12 @@ func strGsub(L *LState) int {
 	case LString, LNumber, LInteger:
 		L.Push(LString(strGsubStr(L, str, LVAsString(lv), mds)))
 	case *LTable:
+		restore := L.blockCallbackYields()
+		defer restore()
 		L.Push(LString(strGsubTable(L, str, lv, mds)))
 	case *LFunction, LGoFunc:
+		restore := L.blockCallbackYields()
+		defer restore()
 		L.Push(LString(strGsubFunc(L, str, lv, mds)))
 	}
 	L.Push(LInteger(len(mds)))

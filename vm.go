@@ -2698,6 +2698,11 @@ func callGFunction(L *LState, tailcall bool) bool {
 		// Subsequent Go functions returning -1 (pcall, xpcall, coResume) detect
 		// the yield via yieldState and propagate it without a second thread switch.
 		if L.yieldState == yieldNone {
+			if gfnret != -2 {
+				L.CheckSystemYield()
+			} else if L.yieldBarrier == blockAllYields {
+				L.RaiseError("attempt to yield across a native-call boundary")
+			}
 			if L.Parent != nil && L.stack.Sp() == 1 {
 				preserveSoleGoYield(L)
 			} else {
@@ -2791,7 +2796,7 @@ func resumeYieldedGoFunction(L *LState, _ any, _ ResumeState) int {
 	return L.GetTop()
 }
 
-func threadRun(L *LState) {
+func threadRun(L *LState, failure LValue) {
 	if L.stack.IsEmpty() {
 		return
 	}
@@ -2818,7 +2823,7 @@ func threadRun(L *LState) {
 			if handleProtectedError(L, lv, rcv) {
 				// Error was handled by a protected call, continue execution
 				// Recursive call sets up new defer/recover for subsequent errors
-				threadRun(L)
+				threadRun(L, nil)
 				return
 			}
 
@@ -2842,6 +2847,9 @@ func threadRun(L *LState) {
 			}
 		}
 	}()
+	if failure != nil && !forwardResumeError(L, failure) {
+		panic(newApiError(ApiErrorRun, failure))
+	}
 	L.mainLoop(L, nil)
 }
 
@@ -2889,7 +2897,11 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 			if errFunc != nil {
 				L.Push(errFunc)
 				L.Push(errValue)
-				err := L.PCall(1, 1, nil)
+				err := func() error {
+					restore := L.blockCallbackYields()
+					defer restore()
+					return L.PCall(1, 1, nil)
+				}()
 				if err == nil {
 					errValue = L.Get(-1)
 					L.Pop(1)

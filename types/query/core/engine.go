@@ -579,7 +579,7 @@ func callableResultEqual(a, b callableResult) bool {
 		return false
 	}
 
-	return typ.TypeEquals(a.fn, b.fn)
+	return typ.SameAlternative(a.fn, b.fn)
 }
 
 // typesEqual compares two types for structural equality.
@@ -593,7 +593,7 @@ func typesEqual(a, b typ.Type) bool {
 		return false
 	}
 
-	return typ.TypeEquals(a, b)
+	return typ.SameAlternative(a, b)
 }
 
 // boolEqual compares two booleans for equality.

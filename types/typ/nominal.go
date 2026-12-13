@@ -88,7 +88,10 @@ func (s *Sum) Equals(other Type) bool {
 		return false
 	}
 
-	os := other.(*Sum)
+	return s.equalVariants(other.(*Sum), Type.Equals)
+}
+
+func (s *Sum) equalVariants(os *Sum, equal func(Type, Type) bool) bool {
 	if s.Name != os.Name || len(s.Variants) != len(os.Variants) {
 		return false
 	}
@@ -100,7 +103,7 @@ func (s *Sum) Equals(other Type) bool {
 		}
 
 		for j, t := range v.Types {
-			if !t.Equals(ov.Types[j]) {
+			if !equal(t, ov.Types[j]) {
 				return false
 			}
 		}

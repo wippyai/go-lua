@@ -446,7 +446,7 @@ func invokeErrorHandler(L *LState, errfunc *LFunction, errValue LValue) LValue {
 			}
 		}()
 
-		L.Call(1, 1)
+		L.callMessageHandler()
 		handled = L.Get(-1)
 	}()
 
