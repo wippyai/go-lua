@@ -7,9 +7,27 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/wippyai/go-lua/pm"
 )
+
+type replaceInfo struct {
+	Indicies []int
+	String   string
+}
+
+// Exercise the production output builder independently of the pattern matcher.
+func renderGsubRanges(str string, ranges []replaceInfo) string {
+	result := gsubResult{source: str}
+	if len(ranges) != 0 {
+		result.lastEnd = ranges[len(ranges)-1].Indicies[1]
+	}
+	for _, r := range ranges {
+		result.replace(r.Indicies[0], r.Indicies[1], r.String)
+	}
+	return result.finish()
+}
 
 func denseGsubInput(matches int) (string, []replaceInfo) {
 	const segment = "abcdefghi\n"
@@ -25,7 +43,7 @@ func denseGsubInput(matches int) (string, []replaceInfo) {
 func TestGsubReplacementLinear(t *testing.T) {
 	str, info := denseGsubInput(100_000) // 1 MB source, 100,000 matches.
 	start := time.Now()
-	got := strGsubDoReplace(str, info)
+	got := renderGsubRanges(str, info)
 	elapsed := time.Since(start)
 	if want := strings.Repeat("abcdefghi\\n", 100_000); got != want {
 		t.Fatal("incorrect dense replacement result")
@@ -42,7 +60,7 @@ func BenchmarkGsubDenseReplacement(b *testing.B) {
 			b.SetBytes(int64(len(str)))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_ = strGsubDoReplace(str, info)
+				_ = renderGsubRanges(str, info)
 			}
 		})
 	}
@@ -78,6 +96,59 @@ func testGsubReplacementValue(arg LValue) LValue {
 	default:
 		return LNil
 	}
+}
+
+// Retained for the legacy replacement oracle only.
+type flagScanner struct {
+	flag       byte
+	start      string
+	end        string
+	buf        []byte
+	str        string
+	Length     int
+	Pos        int
+	HasFlag    bool
+	ChangeFlag bool
+}
+
+func newFlagScanner(flag byte, start, end, str string) *flagScanner {
+	return &flagScanner{flag, start, end, make([]byte, 0, len(str)), str, len(str), 0, false, false}
+}
+
+func (fs *flagScanner) AppendString(str string) { fs.buf = append(fs.buf, str...) }
+
+func (fs *flagScanner) AppendChar(ch byte) { fs.buf = append(fs.buf, ch) }
+
+func (fs *flagScanner) String() string { return string(fs.buf) }
+
+func (fs *flagScanner) Next() (byte, bool) {
+	c := byte('\000')
+	fs.ChangeFlag = false
+	if fs.Pos == fs.Length {
+		if fs.HasFlag {
+			fs.AppendString(fs.end)
+		}
+		return c, true
+	}
+	c = fs.str[fs.Pos]
+	if c == fs.flag {
+		if fs.Pos < (fs.Length-1) && fs.str[fs.Pos+1] == fs.flag {
+			fs.HasFlag = false
+			fs.AppendChar(fs.flag)
+			fs.Pos += 2
+			return fs.Next()
+		}
+		if fs.Pos != fs.Length-1 {
+			if fs.HasFlag {
+				fs.AppendString(fs.end)
+			}
+			fs.AppendString(fs.start)
+			fs.ChangeFlag = true
+			fs.HasFlag = true
+		}
+	}
+	fs.Pos++
+	return c, false
 }
 
 func legacyGsubInfo(L *LState, str, replacement string, table *LTable, kind int, matches []*pm.MatchData) []replaceInfo {
@@ -151,6 +222,14 @@ func TestGsubMatchesPreviousImplementation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("trial %d: %v", trial, err)
 		}
+		// The legacy matcher uses -1 for unlimited, whereas Lua uses
+		// an omitted argument. An explicit zero requests no matches.
+		var bound LValue = LNumber(limit)
+		if limit < 0 {
+			bound = LNil
+		} else if limit == 0 {
+			matches = nil
+		}
 		for kind := 0; kind < 3; kind++ {
 			L := NewState()
 			replacement := replacements[rng.Intn(len(replacements))]
@@ -175,7 +254,15 @@ func TestGsubMatchesPreviousImplementation(t *testing.T) {
 				repl = fn
 			}
 			want := legacyGsubDoReplace(str, legacyGsubInfo(L, str, replacement, table, kind, matches))
-			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(str), LString(pattern), repl, LNumber(limit)); err != nil {
+			err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(str), LString(pattern), repl, bound)
+			if kind == 0 && replacement == "%x" && len(matches) > 0 {
+				if err == nil || !strings.Contains(err.Error(), "invalid use") {
+					t.Fatalf("expected invalid replacement escape, got %v", err)
+				}
+				L.Close()
+				continue
+			}
+			if err != nil {
 				t.Fatalf("trial %d kind %d: %v", trial, kind, err)
 			}
 			got := string(L.Get(-2).(LString))
@@ -204,7 +291,11 @@ func TestGsubSpecialCases(t *testing.T) {
 		t.Run(fmt.Sprintf("%q/%q", tc.source, tc.pattern), func(t *testing.T) {
 			L := NewState()
 			defer L.Close()
-			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(tc.source), LString(tc.pattern), LString(tc.replacement), LNumber(tc.limit)); err != nil {
+			bound := LNil
+			if tc.limit >= 0 {
+				bound = LInteger(tc.limit)
+			}
+			if err := L.CallByParam(P{Fn: L.NewFunction(strGsub), NRet: 2, Protect: true}, LString(tc.source), LString(tc.pattern), LString(tc.replacement), bound); err != nil {
 				t.Fatal(err)
 			}
 			if got, count := string(L.Get(-2).(LString)), int(L.Get(-1).(LInteger)); got != tc.want || count != tc.count {
@@ -285,5 +376,56 @@ func TestGsubCallbackResults(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkGsubDynamicReplacement(b *testing.B) {
+	for _, tc := range []struct{ name, replacement string }{
+		{"table", "{a = 'x'}"},
+		{"keep_matches", "{}"},
+		{"callback", "function() return 'x' end"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			L := NewState()
+			defer L.Close()
+			L.SetGlobal("subject", LString(strings.Repeat("aba ", 256)))
+			if err := L.DoString("local r = " + tc.replacement + "; return function() return string.gsub(subject, 'a', r) end"); err != nil {
+				b.Fatal(err)
+			}
+			call := P{Fn: L.Get(-1), NRet: 0, Protect: true}
+			L.Pop(1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := L.CallByParam(call); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestGsubShortResultCapacity(t *testing.T) {
+	const run = 32768
+	source := strings.Repeat("a", run) + "-" + strings.Repeat("b", run)
+
+	result := gsubResult{source: source, lastEnd: len(source)}
+	result.replace(0, run, "x")
+	result.replace(run+1, len(source), "x")
+	if got := result.finish(); got != "x-x" {
+		t.Fatalf("unexpected result %q", got)
+	}
+	if result.out.Cap() > 32 {
+		t.Fatalf("three-byte result kept a %d-byte buffer", result.out.Cap())
+	}
+
+	// The first edit preserves its width and the second removes the tail.
+	// The returned string must release the original source-sized reservation.
+	late := gsubResult{source: source, lastEnd: len(source)}
+	late.replace(0, 1, "x")
+	late.replace(1, len(source), "y")
+	got := late.finish()
+	if got != "xy" || (late.out.Cap() > 32 && unsafe.StringData(got) == unsafe.StringData(late.out.String())) {
+		t.Fatal("short result retained the initial output buffer")
 	}
 }

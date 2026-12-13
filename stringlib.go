@@ -147,10 +147,27 @@ func strFind(L *LState) int {
 
 func strGsub(L *LState) int {
 	str := L.CheckString(1)
+	// The no-replacement paths return slot one, which may have been a number.
+	if _, ok := L.Get(1).(LString); !ok {
+		L.Replace(1, LString(str))
+	}
 	pat := L.CheckString(2)
-	L.CheckTypes(3, LTString, LTTable, LTFunction)
+	L.CheckTypes(3, LTString, LTNumber, LTInteger, LTTable, LTFunction)
 	repl := L.CheckAny(3)
-	limit := L.OptInt(4, -1)
+	limit := -1 // pm.Find sentinel for an omitted limit
+	if L.Get(4) != LNil {
+		n := checkInteger(L, 4)
+		if n <= 0 {
+			L.SetTop(1)
+			L.Push(LInteger(0))
+			return 2
+		}
+		// There are at most len(str)+1 match boundaries. A larger
+		// bound need not be converted to int or reserved by the matcher.
+		if n <= LInteger(len(str)) {
+			limit = int(n)
+		}
+	}
 
 	mds, err := pm.Find(pat, unsafeFastStringToReadOnlyBytes(str), 0, limit)
 	if err != nil {
@@ -162,8 +179,8 @@ func strGsub(L *LState) int {
 		return 2
 	}
 	switch lv := repl.(type) {
-	case LString:
-		L.Push(LString(strGsubStr(L, str, string(lv), mds)))
+	case LString, LNumber, LInteger:
+		L.Push(LString(strGsubStr(L, str, LVAsString(lv), mds)))
 	case *LTable:
 		L.Push(LString(strGsubTable(L, str, lv, mds)))
 	case *LFunction, LGoFunc:
@@ -171,11 +188,6 @@ func strGsub(L *LState) int {
 	}
 	L.Push(LInteger(len(mds)))
 	return 2
-}
-
-type replaceInfo struct {
-	Indicies []int
-	String   string
 }
 
 func checkCaptureIndex(L *LState, m *pm.MatchData, idx int) {
@@ -199,50 +211,92 @@ func capturedString(L *LState, m *pm.MatchData, str string, idx int) string {
 
 }
 
-func strGsubDoReplace(str string, info []replaceInfo) string {
-	if len(info) == 0 {
-		return str
+// Dynamic replacements can keep a match by returning nil or false. Copy the
+// source only after the first replacement, including empty replacements.
+type gsubResult struct {
+	source  string
+	out     strings.Builder
+	offset  int
+	lastEnd int
+	changed bool
+}
+
+func (r *gsubResult) replace(start, end int, text string) {
+	if !r.changed {
+		size := len(r.source)
+		if len(text) < end-start {
+			// Only the prefix, replacement and suffix after the final
+			// match are guaranteed to survive a shrinking replacement.
+			size = start + len(text) + (len(r.source) - r.lastEnd)
+		}
+		r.out.Grow(size)
+		r.changed = true
 	}
-	var buf strings.Builder
-	buf.Grow(len(str))
-	offset := 0
-	for _, replace := range info {
-		buf.WriteString(str[offset:replace.Indicies[0]])
-		buf.WriteString(replace.String)
-		offset = replace.Indicies[1]
+	r.out.WriteString(r.source[r.offset:start])
+	r.out.WriteString(text)
+	r.offset = end
+}
+
+func (r *gsubResult) finish() string {
+	if !r.changed {
+		return r.source
 	}
-	buf.WriteString(str[offset:])
-	return buf.String()
+	r.out.WriteString(r.source[r.offset:])
+	result := r.out.String()
+	// A later replacement can shrink an initially size-preserving edit.
+	// Copy only when the source-sized reservation would retain more
+	// unused memory than the entire result.
+	if r.out.Cap() >= len(r.source) && len(r.source)-len(result) > len(result) {
+		return strings.Clone(result)
+	}
+	return result
 }
 
 func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	var out strings.Builder
+	offset := 0
+	literal := !strings.Contains(repl, "%")
 	for _, match := range matches {
 		start, end := match.Capture(0), match.Capture(1)
-		sc := newFlagScanner('%', "", "", repl)
-		for c, eos := sc.Next(); !eos; c, eos = sc.Next() {
-			if !sc.ChangeFlag {
-				if sc.HasFlag {
-					if c >= '0' && c <= '9' {
-						sc.AppendString(capturedString(L, match, str, 2*(int(c)-48)))
-					} else {
-						sc.AppendChar('%')
-						sc.AppendChar(c)
-					}
-					sc.HasFlag = false
-				} else {
-					sc.AppendChar(c)
-				}
+		out.WriteString(str[offset:start])
+		offset = end
+		if literal {
+			out.WriteString(repl)
+			continue
+		}
+		for i := 0; i < len(repl); i++ {
+			if repl[i] != '%' {
+				out.WriteByte(repl[i])
+				continue
+			}
+			i++
+			switch {
+			case i < len(repl) && repl[i] == '%':
+				out.WriteByte('%')
+			case i < len(repl) && repl[i] >= '0' && repl[i] <= '9':
+				out.WriteString(capturedString(L, match, str, 2*int(repl[i]-'0')))
+			default:
+				L.RaiseError("invalid use of '%%' in replacement string")
 			}
 		}
-		infoList = append(infoList, replaceInfo{[]int{start, end}, sc.String()})
 	}
 
-	return strGsubDoReplace(str, infoList)
+	out.WriteString(str[offset:])
+	return out.String()
+}
+
+func replacementText(L *LState, v LValue) string {
+	switch v.(type) {
+	case LString, LNumber, LInteger:
+		return LVAsString(v)
+	default:
+		L.RaiseError("invalid replacement value (a %s)", v.Type())
+		return ""
+	}
 }
 
 func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	result := gsubResult{source: str, lastEnd: matches[len(matches)-1].Capture(1)}
 	for _, match := range matches {
 		idx := 0
 		if match.CaptureLength() > 2 { // has captures
@@ -255,16 +309,15 @@ func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) 
 			value = L.GetField(repl, str[match.Capture(idx):match.Capture(idx+1)])
 		}
 		if !LVIsFalse(value) {
-			infoList = append(infoList, replaceInfo{[]int{match.Capture(0), match.Capture(1)}, LVAsString(value)})
+			result.replace(match.Capture(0), match.Capture(1), replacementText(L, value))
 		}
 	}
-	return strGsubDoReplace(str, infoList)
+	return result.finish()
 }
 
 func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) string {
-	infoList := make([]replaceInfo, 0, len(matches))
+	result := gsubResult{source: str, lastEnd: matches[len(matches)-1].Capture(1)}
 	for _, match := range matches {
-		start, end := match.Capture(0), match.Capture(1)
 		L.Push(repl)
 		nargs := 0
 		if match.CaptureLength() > 2 { // has captures
@@ -283,15 +336,10 @@ func strGsubFunc(L *LState, str string, repl LValue, matches []*pm.MatchData) st
 		L.Call(nargs, 1)
 		ret := L.reg.Pop()
 		if !LVIsFalse(ret) {
-			switch ret.(type) {
-			case LString, LNumber, LInteger:
-			default:
-				L.RaiseError("invalid replacement value (a %s)", ret.Type())
-			}
-			infoList = append(infoList, replaceInfo{[]int{start, end}, LVAsString(ret)})
+			result.replace(match.Capture(0), match.Capture(1), replacementText(L, ret))
 		}
 	}
-	return strGsubDoReplace(str, infoList)
+	return result.finish()
 }
 
 type strMatchData struct {
