@@ -45,58 +45,6 @@ func defaultFormat(v any, f fmt.State, c rune) {
 	_, _ = fmt.Fprintf(f, format, v)
 }
 
-type flagScanner struct {
-	flag       byte
-	start      string
-	end        string
-	buf        []byte
-	str        string
-	Length     int
-	Pos        int
-	HasFlag    bool
-	ChangeFlag bool
-}
-
-func newFlagScanner(flag byte, start, end, str string) *flagScanner {
-	return &flagScanner{flag, start, end, make([]byte, 0, len(str)), str, len(str), 0, false, false}
-}
-
-func (fs *flagScanner) AppendString(str string) { fs.buf = append(fs.buf, str...) }
-
-func (fs *flagScanner) AppendChar(ch byte) { fs.buf = append(fs.buf, ch) }
-
-func (fs *flagScanner) String() string { return string(fs.buf) }
-
-func (fs *flagScanner) Next() (byte, bool) {
-	c := byte('\000')
-	fs.ChangeFlag = false
-	if fs.Pos == fs.Length {
-		if fs.HasFlag {
-			fs.AppendString(fs.end)
-		}
-		return c, true
-	}
-	c = fs.str[fs.Pos]
-	if c == fs.flag {
-		if fs.Pos < (fs.Length-1) && fs.str[fs.Pos+1] == fs.flag {
-			fs.HasFlag = false
-			fs.AppendChar(fs.flag)
-			fs.Pos += 2
-			return fs.Next()
-		}
-		if fs.Pos != fs.Length-1 {
-			if fs.HasFlag {
-				fs.AppendString(fs.end)
-			}
-			fs.AppendString(fs.start)
-			fs.ChangeFlag = true
-			fs.HasFlag = true
-		}
-	}
-	fs.Pos++
-	return c, false
-}
-
 // IsIntegerValue checks if the runtime LNumber value has no fractional part.
 func IsIntegerValue(v LNumber) bool {
 	iv := int64(v)
