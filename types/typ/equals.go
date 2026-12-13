@@ -216,7 +216,9 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 				return false
 			}
 		}
-		if va.Name != "" {
+		// A named generic has nominal identity, but projecting a field
+		// from an instance reads its body, including callable contracts.
+		if mode == structuralEquality && va.Name != "" {
 			return true
 		}
 		if (va.Body == nil) != (vb.Body == nil) {

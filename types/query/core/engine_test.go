@@ -238,3 +238,23 @@ func TestEngineFieldKeepsCallableContractForEachRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldUsesInstantiatedBodyContract(t *testing.T) {
+	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	wrap := func(fn *typ.Function) typ.Type {
+		param := typ.NewTypeParam("T", nil)
+		record := typ.NewRecord().Field("run", fn).Field("value", param).Build()
+		return typ.Instantiate(typ.NewGeneric("Box", []*typ.TypeParam{param}, record), typ.String)
+	}
+	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}} {
+		engine := NewEngine()
+		ctx := db.NewQueryContext(db.New())
+		for _, fn := range order {
+			field, ok := engine.Field(ctx, wrap(fn), "run")
+			if !ok || !typ.SameAlternative(fn, field) {
+				t.Errorf("field contract changed for %v: got %v, ok=%v", fn.Spec, field, ok)
+			}
+		}
+	}
+}

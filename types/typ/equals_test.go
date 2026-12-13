@@ -509,6 +509,9 @@ func TestCallableAlternativeEquality(t *testing.T) {
 		{"field projection", func(fn *Function) Type { return NewFieldAccess(NewRecord().Field("run", fn).Build(), "run") }},
 		{"index projection", func(fn *Function) Type { return NewIndexAccess(NewArray(fn), Integer) }},
 		{"constrained parameter", func(fn *Function) Type { return NewTypeParam("T", fn) }},
+		{"named generic body", func(fn *Function) Type {
+			return NewGeneric("Reader", []*TypeParam{NewTypeParam("T", nil)}, fn)
+		}},
 		{"generic constraint", func(fn *Function) Type { return NewGeneric("Filter", []*TypeParam{NewTypeParam("T", fn)}, String) }},
 		{"recursive", func(fn *Function) Type {
 			return NewRecursive("Node", func(self Type) Type {
