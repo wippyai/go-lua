@@ -2892,7 +2892,11 @@ func handleProtectedError(L *LState, errValue LValue, _ interface{}) bool {
 			if errFunc != nil {
 				L.Push(errFunc)
 				L.Push(errValue)
-				err := L.PCall(1, 1, nil)
+				err := func() error {
+					restore := L.blockCallbackYields()
+					defer restore()
+					return L.PCall(1, 1, nil)
+				}()
 				if err == nil {
 					errValue = L.Get(-1)
 					L.Pop(1)

@@ -1911,6 +1911,13 @@ func (ls *LState) CallK(nargs, nret int, cont LGContinuation, ctx any) {
 	}
 }
 
+// A message handler runs synchronously, even when the protected body can yield.
+func (ls *LState) callMessageHandler() {
+	restore := ls.blockCallbackYields()
+	defer restore()
+	ls.Call(1, 1)
+}
+
 func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 	err = nil
 	sp := ls.stack.Sp()
@@ -1956,7 +1963,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 						ls.reg.SetTop(base)
 					}
 				}()
-				ls.Call(1, 1)
+				ls.callMessageHandler()
 				err = newApiError(ApiErrorError, ls.Get(-1))
 			} else if len(err.(*ApiError).StackTrace) == 0 {
 				err.(*ApiError).StackTrace = ls.stackTrace(0)
