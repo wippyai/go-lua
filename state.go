@@ -2020,8 +2020,11 @@ func (ls *LState) activeThread(th *LState) bool {
 
 // runChild marks the resumer as normal for the lifetime of the call. Restore
 // its previous state on yield, completion and panic, including reentrant Go calls.
-func (ls *LState) runChild(th *LState, failure LValue) {
+func (ls *LState) runChild(th *LState, failure LValue, wrapped bool) {
+	// Invalidate with the previous caller's convention before installing
+	// the convention for this resume.
 	th.invalidateForwardedYield()
+	th.wrapped = wrapped
 	previous := ls.waitingOnResume
 	ls.waitingOnResume = true
 	defer func() { ls.waitingOnResume = previous }()
@@ -2090,7 +2093,7 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th, nil)
+	ls.runChild(th, nil, false)
 	haserror := LVIsFalse(ls.Get(top + 1))
 	ret := make([]LValue, 0, ls.GetTop())
 	for idx := top + 2; idx <= ls.GetTop(); idx++ {
@@ -2189,7 +2192,7 @@ func (ls *LState) resumeInto(th *LState, fn *LFunction, retBuf, args []LValue, f
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th, failure)
+	ls.runChild(th, failure, false)
 	haserror := LVIsFalse(ls.Get(top + 1))
 
 	// Reuse provided buffer if possible

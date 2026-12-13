@@ -140,3 +140,62 @@ assert(coroutine.status(me) == "running")
 		t.Fatal("wrapped error did not release the parent and restore the running thread")
 	}
 }
+
+func TestCoroutineCallerSelectsResultConvention(t *testing.T) {
+	l := NewState()
+	defer l.Close()
+	if err := l.DoString(`
+		local thread
+		local token = {}
+		local wrap = coroutine.wrap(function()
+			thread = coroutine.running()
+			local active = coroutine.resume(thread)
+			assert(active == false)
+			coroutine.yield("first")
+			coroutine.yield(nil, "second")
+			coroutine.yield(false, "third")
+			error(token)
+		end)
+		assert(wrap() == "first")
+		local ok, a, b = coroutine.resume(thread)
+		assert(ok == true and a == nil and b == "second")
+		a, b = wrap()
+		assert(a == false and b == "third")
+		ok, a = coroutine.resume(thread)
+		assert(ok == false and a == token)
+		assert(coroutine.resume(thread) == false)
+		assert(pcall(wrap) == false)
+	`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoResumeOfWrappedCoroutine(t *testing.T) {
+	for _, method := range []string{"Resume", "ResumeInto"} {
+		t.Run(method, func(t *testing.T) {
+			l := NewState()
+			defer l.Close()
+			if err := l.DoString(`
+				coroutine.wrap(function()
+					child = coroutine.running()
+					coroutine.yield()
+					return false, "value"
+				end)()
+			`); err != nil {
+				t.Fatal(err)
+			}
+			child := l.GetGlobal("child").(*LState)
+			var state ResumeState
+			var values []LValue
+			var err error
+			if method == "Resume" {
+				state, values, err = l.Resume(child, nil)
+			} else {
+				state, values, err = l.ResumeInto(child, nil, nil)
+			}
+			if state != ResumeOK || err != nil || len(values) != 2 || values[0] != LFalse || values[1] != LString("value") {
+				t.Fatalf("resume = %v, %v, %v", state, values, err)
+			}
+		})
+	}
+}

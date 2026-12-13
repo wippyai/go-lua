@@ -233,7 +233,7 @@ type LState struct {
 	reg             *registry
 	stack           callFrameStack
 	currentFrame    *callFrame
-	wrapped         bool
+	wrapped         bool          // current resume came through coroutine.wrap
 	waitingOnResume bool          // executing a child synchronously through resume
 	forwardedTo     *callFrameExt // Continuation waiting for this particular system yield.
 	uvcache         *Upvalue

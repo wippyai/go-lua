@@ -68,10 +68,14 @@ func coYield(L *LState) int {
 }
 
 func coResume(L *LState) int {
+	return resumeCoroutine(L, false)
+}
+
+func resumeCoroutine(L *LState, wrapped bool) int {
 	th := L.CheckThread(1)
 	if L.activeThread(th) {
 		msg := "can not resume a running thread"
-		if th.wrapped {
+		if wrapped {
 			L.RaiseError(msg)
 			return 0
 		}
@@ -81,7 +85,7 @@ func coResume(L *LState) int {
 	}
 	if th.Dead {
 		msg := "can not resume a dead thread"
-		if th.wrapped {
+		if wrapped {
 			L.RaiseError(msg)
 			return 0
 		}
@@ -107,7 +111,7 @@ func coResume(L *LState) int {
 	top := L.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone
-	L.runChild(th, nil)
+	L.runChild(th, nil, wrapped)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}
@@ -221,7 +225,7 @@ func resumeForwardedChild(L *LState, th *LState, failure LValue) int {
 	th.yieldState = yieldNone
 
 	top := L.GetTop()
-	L.runChild(th, failure)
+	L.runChild(th, failure, th.wrapped)
 	if th.yieldState != yieldSystem || L.Parent == nil {
 		return L.GetTop() - top
 	}
@@ -241,12 +245,11 @@ func coStatus(L *LState) int {
 
 func wrapaux(L *LState) int {
 	L.Insert(L.ToThread(UpvalueIndex(1)), 1)
-	return coResume(L)
+	return resumeCoroutine(L, true)
 }
 
 func coWrap(L *LState) int {
 	coCreate(L)
-	L.CheckThread(L.GetTop()).wrapped = true
 	v := L.Get(L.GetTop())
 	L.Pop(1)
 	L.Push(L.NewClosure(wrapaux, v))

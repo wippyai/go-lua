@@ -141,18 +141,20 @@ func TestResumeErrorIntoRejectsForeignThreadAndMissingCause(t *testing.T) {
 }
 
 func TestForwardedCompletionBelongsToOneSuspension(t *testing.T) {
-	for _, entry := range []string{"resume", "wrap"} {
+	for _, calls := range []struct{ original, current string }{
+		{"resume", "resume"}, {"wrap", "wrap"}, {"wrap", "resume"}, {"resume", "wrap"},
+	} {
 		for _, first := range []string{"success", "failure"} {
 			for _, second := range []string{"success", "failure", "closed"} {
-				t.Run(entry+"/"+first+"/"+second, func(t *testing.T) {
-					checkForwardedCompletion(t, entry, first, second)
+				t.Run(calls.original+"-"+calls.current+"/"+first+"/"+second, func(t *testing.T) {
+					checkForwardedCompletion(t, calls.original, calls.current, first, second)
 				})
 			}
 		}
 	}
 }
 
-func checkForwardedCompletion(t *testing.T, entry, first, second string) {
+func checkForwardedCompletion(t *testing.T, originalCall, currentCall, first, second string) {
 	t.Helper()
 	l := NewState()
 	t.Cleanup(l.Close)
@@ -163,28 +165,37 @@ func checkForwardedCompletion(t *testing.T, entry, first, second string) {
    assert(ok and value == "moved")
    return pcall(host, "second")
  end`
-	start := func(source string, request LString) *LState {
+	if originalCall == "resume" && currentCall == "resume" {
+		if err := l.DoString("child = coroutine.create(" + worker + ")"); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// Capture the wrapped thread so that the same coroutine can be
+		// entered directly or through its wrapper on either call.
+		if err := l.DoString("invoke = coroutine.wrap(function() child = coroutine.running(); coroutine.yield(); return (" + worker + ")() end); invoke()"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(mode string, request LString, args ...LValue) *LState {
 		t.Helper()
+		source := "return coroutine.resume(child, ...)"
+		if mode == "wrap" {
+			source = "return pcall(invoke, ...)"
+		}
 		fn, err := l.LoadString(source)
 		if err != nil {
 			t.Fatal(err)
 		}
 		thread := l.NewThreadWithContext(context.Background())
 		t.Cleanup(thread.Close)
-		state, values, err := l.ResumeInto(thread, fn, nil)
+		state, values, err := l.ResumeInto(thread, fn, nil, args...)
 		if err != nil || state != ResumeYield || len(values) != 1 || values[0] != request {
 			t.Fatalf("expected request %s, got %v %v %v", request, state, values, err)
 		}
 		return thread
 	}
-	var original, current *LState
-	if entry == "wrap" {
-		original = start("invoke = coroutine.wrap("+worker+"); return pcall(invoke)", "first")
-		current = start("return pcall(invoke,'moved')", "second")
-	} else {
-		original = start("return coroutine.resume(coroutine.create("+worker+"))", "first")
-		current = start("return coroutine.resume(child,'moved')", "second")
-	}
+	original := start(originalCall, "first")
+	current := start(currentCall, "second", LString("moved"))
 	if second == "closed" {
 		l.GetGlobal("child").(*LState).Close()
 	}
