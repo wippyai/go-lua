@@ -78,7 +78,7 @@ func utf8Char(L *LState) int {
 	n := L.GetTop()
 	buf := make([]byte, 0, n*4)
 	for i := 1; i <= n; i++ {
-		code := uint64(L.CheckInt64(i))
+		code := uint64(checkInteger(L, i))
 		if code > utf8MaxUTF {
 			L.ArgError(i, "value out of range")
 		}
@@ -90,8 +90,8 @@ func utf8Char(L *LState) int {
 
 func utf8Len(L *LState) int {
 	s := L.CheckString(1)
-	posi := utf8PosRelat(L.OptInt64(2, 1), len(s))
-	posj := utf8PosRelat(L.OptInt64(3, -1), len(s))
+	posi := utf8PosRelat(optInteger(L, 2, 1), len(s))
+	posj := utf8PosRelat(optInteger(L, 3, -1), len(s))
 	lax := LVAsBool(L.Get(4))
 	posi--
 	if posi < 0 || posi > int64(len(s)) {
@@ -117,8 +117,8 @@ func utf8Len(L *LState) int {
 
 func utf8Codepoint(L *LState) int {
 	s := L.CheckString(1)
-	posi := utf8PosRelat(L.OptInt64(2, 1), len(s))
-	pose := utf8PosRelat(L.OptInt64(3, posi), len(s))
+	posi := utf8PosRelat(optInteger(L, 2, 1), len(s))
+	pose := utf8PosRelat(optInteger(L, 3, posi), len(s))
 	lax := LVAsBool(L.Get(4))
 	if posi < 1 {
 		L.ArgError(2, "out of bounds")
@@ -143,12 +143,12 @@ func utf8Codepoint(L *LState) int {
 
 func utf8Offset(L *LState) int {
 	s := L.CheckString(1)
-	n := L.CheckInt64(2)
+	n := checkInteger(L, 2)
 	defaultPos := int64(1)
 	if n < 0 {
 		defaultPos = int64(len(s)) + 1
 	}
-	posi := utf8PosRelat(L.OptInt64(3, defaultPos), len(s))
+	posi := utf8PosRelat(optInteger(L, 3, defaultPos), len(s))
 	posi--
 	if posi < 0 || posi > int64(len(s)) {
 		L.ArgError(3, "position out of bounds")
@@ -215,7 +215,10 @@ func utf8CodesIterLax(L *LState) int { return utf8CodesIter(L, false) }
 // reaches the next character.
 func utf8CodesIter(L *LState, strict bool) int {
 	s := L.CheckString(1)
-	n := uint64(L.CheckInt64(2))
+	// Lua uses lua_tointeger for iterator state. A failed conversion
+	// starts at byte zero, unlike a checked position argument.
+	previous, _ := exactInteger(L.Get(2))
+	n := uint64(previous)
 	for n < uint64(len(s)) && utf8IsCont(s, int(n)) {
 		n++
 	}
