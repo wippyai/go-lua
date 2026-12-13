@@ -2,6 +2,7 @@ package lua
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -136,5 +137,89 @@ func TestResumeErrorIntoRejectsForeignThreadAndMissingCause(t *testing.T) {
 	}
 	if st, v, err := l.Resume(co, nil, LInteger(7)); st != ResumeOK || err != nil || v[0] != LInteger(7) {
 		t.Fatal(st, v, err)
+	}
+}
+
+func TestForwardedCompletionBelongsToOneSuspension(t *testing.T) {
+	for _, entry := range []string{"resume", "wrap"} {
+		for _, first := range []string{"success", "failure"} {
+			for _, second := range []string{"success", "failure", "closed"} {
+				t.Run(entry+"/"+first+"/"+second, func(t *testing.T) {
+					checkForwardedCompletion(t, entry, first, second)
+				})
+			}
+		}
+	}
+}
+
+func checkForwardedCompletion(t *testing.T, entry, first, second string) {
+	t.Helper()
+	l := NewState()
+	t.Cleanup(l.Close)
+	l.SetGlobal("host", LGoFunc(func(l *LState) int { return l.Yield(l.Get(1)) }))
+	const worker = `function()
+   child = coroutine.running()
+   local ok, value = pcall(host, "first")
+   assert(ok and value == "moved")
+   return pcall(host, "second")
+ end`
+	start := func(source string, request LString) *LState {
+		t.Helper()
+		fn, err := l.LoadString(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := l.NewThreadWithContext(context.Background())
+		t.Cleanup(thread.Close)
+		state, values, err := l.ResumeInto(thread, fn, nil)
+		if err != nil || state != ResumeYield || len(values) != 1 || values[0] != request {
+			t.Fatalf("expected request %s, got %v %v %v", request, state, values, err)
+		}
+		return thread
+	}
+	var original, current *LState
+	if entry == "wrap" {
+		original = start("invoke = coroutine.wrap("+worker+"); return pcall(invoke)", "first")
+		current = start("return pcall(invoke,'moved')", "second")
+	} else {
+		original = start("return coroutine.resume(coroutine.create("+worker+"))", "first")
+		current = start("return coroutine.resume(child,'moved')", "second")
+	}
+	if second == "closed" {
+		l.GetGlobal("child").(*LState).Close()
+	}
+	complete := func(thread *LState, outcome string) []LValue {
+		t.Helper()
+		var state ResumeState
+		var values []LValue
+		var err error
+		if outcome == "failure" {
+			state, values, err = l.ResumeErrorInto(thread, nil, LString("failure"))
+		} else {
+			state, values, err = l.ResumeInto(thread, nil, nil, LString("result"))
+		}
+		if state != ResumeOK || err != nil {
+			t.Fatalf("completion: %v %v %v", state, values, err)
+		}
+		return values
+	}
+	checkStale := func(values []LValue) {
+		t.Helper()
+		if len(values) != 2 || values[0] != LFalse || !strings.HasSuffix(values[1].String(), "forwarded coroutine operation is no longer pending") {
+			t.Fatalf("expected a stale-operation error, got %v", values)
+		}
+	}
+	checkStale(complete(original, first))
+	values := complete(current, second)
+	if second == "closed" {
+		checkStale(values)
+		return
+	}
+	ok, value := LTrue, LString("result")
+	if second == "failure" {
+		ok, value = LFalse, LString("failure")
+	}
+	if len(values) != 3 || values[0] != LTrue || values[1] != ok || values[2] != value {
+		t.Fatalf("current operation: %v", values)
 	}
 }

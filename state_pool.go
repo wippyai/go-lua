@@ -14,6 +14,7 @@ var statePool = sync.Pool{
 
 // resetLState prepares a state for reuse by clearing its values but keeping the allocated structures
 func resetLState(ls *LState) {
+	ls.invalidateForwardedYield()
 	// Clear registry but keep the underlying Array
 	if ls.reg != nil {
 		// Only clear up to top, not the entire array

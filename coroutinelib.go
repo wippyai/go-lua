@@ -117,12 +117,27 @@ func coResume(L *LState) int {
 // Only the VM uses this context type to forward a suspended host operation.
 type forwardedSystemYield *LState
 
+// A forwarded operation whose child was resumed independently or closed.
+type staleForwardedYield bool // true when coroutine.wrap should raise
+
+func (th *LState) invalidateForwardedYield() {
+	if ext := th.forwardedTo; ext != nil {
+		ext.Continuation = coResumeContinuation
+		ext.ContinuationCtx = staleForwardedYield(th.wrapped)
+		th.forwardedTo = nil
+	}
+}
+
 // A forwarded yield belongs to the child that issued it. Re-enter that child
 // through the normal resume continuation so its own protected calls run first.
 func forwardResumeError(parent *LState, failure LValue) bool {
 	ext := parent.getFrameExt(parent.currentFrame)
 	if ext == nil {
 		return false
+	}
+	if _, stale := ext.ContinuationCtx.(staleForwardedYield); stale {
+		// The continuation reports the stale operation to its own Lua caller.
+		return true
 	}
 	child, ok := ext.ContinuationCtx.(forwardedSystemYield)
 	if !ok {
@@ -171,6 +186,7 @@ func coResumePropagate(L *LState, th *LState, top int) int {
 	ext := L.setFrameExt(L.currentFrame)
 	ext.Continuation = coResumeContinuation
 	ext.ContinuationCtx = forwardedSystemYield(th)
+	th.forwardedTo = ext
 
 	// callGFunction checks L.yieldState and skips switchToParentThread when set,
 	// preserving the frame on the stack.
@@ -180,10 +196,23 @@ func coResumePropagate(L *LState, th *LState, top int) int {
 // coResumeContinuation re-resumes the inner thread after a system yield was
 // propagated through this coroutine boundary. Resume values are on L's stack.
 func coResumeContinuation(L *LState, ctx interface{}, _ ResumeState) int {
+	if wrapped, stale := ctx.(staleForwardedYield); stale {
+		const message = "forwarded coroutine operation is no longer pending"
+		if wrapped {
+			L.RaiseError(message)
+			return 0
+		}
+		L.Push(LFalse)
+		L.Push(LString(message))
+		return 2
+	}
 	return resumeForwardedChild(L, ctx.(forwardedSystemYield), nil)
 }
 
 func resumeForwardedChild(L *LState, th *LState, failure LValue) int {
+	// This continuation is consuming its own operation. A separate resume
+	// would invalidate it when entering runChild.
+	th.forwardedTo = nil
 	th.Parent = L
 	L.G.CurrentThread = th
 	nargs := L.GetTop()

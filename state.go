@@ -706,6 +706,7 @@ func (ls *LState) isStarted() bool {
 }
 
 func (ls *LState) kill() {
+	ls.invalidateForwardedYield()
 	ls.closeUpvalues(0)
 	// Dead coroutines retain their frames for debug inspection, but cannot resume.
 	ls.clearYieldContinuation()
@@ -2020,6 +2021,7 @@ func (ls *LState) activeThread(th *LState) bool {
 // runChild marks the resumer as normal for the lifetime of the call. Restore
 // its previous state on yield, completion and panic, including reentrant Go calls.
 func (ls *LState) runChild(th *LState, failure LValue) {
+	th.invalidateForwardedYield()
 	previous := ls.waitingOnResume
 	ls.waitingOnResume = true
 	defer func() { ls.waitingOnResume = previous }()
@@ -2128,7 +2130,8 @@ func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ..
 
 // ResumeErrorInto resumes a suspended system yield by raising cause at the
 // yielding call. Protected calls and nested coroutines observe Lua's normal
-// error boundaries. retBuf may be reused as in ResumeInto.
+// error boundaries. The host must associate cause with the current suspension
+// of th. retBuf may be reused as in ResumeInto.
 func (ls *LState) ResumeErrorInto(th *LState, retBuf []LValue, cause LValue) (ResumeState, []LValue, error) {
 	if th == nil || th.G != ls.G || th.yieldState != yieldSystem || cause == nil {
 		return ResumeError, nil, newApiErrorS(ApiErrorRun, "expected a suspended system yield and a Lua error value")
