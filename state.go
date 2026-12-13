@@ -2142,6 +2142,20 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	return ResumeYield, ret, nil
 }
 
+// CheckSystemYield raises a Lua error if a native function cannot yield to
+// its host from the current call. Call it before committing a side effect
+// that requires suspension, such as registering a waiter. It does not
+// suspend the thread or change its stack on success. A local coroutine.yield
+// may be allowed even when forwarding a host operation is forbidden.
+func (ls *LState) CheckSystemYield() {
+	if ls.yieldBarrier != allowYields {
+		ls.RaiseError("attempt to yield across a native-call boundary")
+	}
+	if ls.Parent == nil {
+		ls.RaiseError("can not yield from outside of a coroutine")
+	}
+}
+
 func (ls *LState) Yield(values ...LValue) int {
 	ls.SetTop(0)
 	for _, lv := range values {
