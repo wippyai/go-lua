@@ -37,6 +37,9 @@ import (
 )
 
 const typeEncodingVersion byte = 14
+
+// Readers must understand the effect presence marker before writers can emit it.
+const functionEffectPresenceVersion byte = 15
 const typeEncodingMagic = "TYPE"
 
 var (
@@ -67,6 +70,9 @@ func Encode(t typ.Type) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Decode reads a standalone type. In v13 and v14 an empty function effect row
+// could mean either unspecified effects or an explicit pure declaration.
+// For these ambiguous rows the decoded Function.Effects is nil.
 func Decode(data []byte) (typ.Type, error) {
 	version := byte(13) // unframed data belongs to the previous type encoding
 	if bytes.HasPrefix(data, []byte(typeEncodingMagic)) {
@@ -74,7 +80,7 @@ func Decode(data []byte) (typ.Type, error) {
 			return nil, ErrInvalidType
 		}
 		version = data[len(typeEncodingMagic)]
-		if version != typeEncodingVersion && version != 13 {
+		if version < 13 || version > functionEffectPresenceVersion {
 			return nil, ErrVersionMismatch
 		}
 		data = data[len(typeEncodingMagic)+1:]
