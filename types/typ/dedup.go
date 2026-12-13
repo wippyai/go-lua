@@ -15,7 +15,7 @@ func deduplicateTypes(types []Type) []Type {
 		duplicate := false
 
 		for _, existing := range bucket {
-			if TypeEquals(existing, t) {
+			if SameAlternative(existing, t) {
 				duplicate = true
 				break
 			}

@@ -42,7 +42,7 @@ func JoinPreferNonSoft(a, b Type) Type {
 	if IsAbsentOrUnknown(b) {
 		return a
 	}
-	if TypeEquals(a, b) {
+	if SameAlternative(a, b) {
 		return a
 	}
 	return PruneSoftUnionMembers(NewUnion(a, b))
@@ -85,14 +85,14 @@ func JoinReturnSlot(a, b Type) Type {
 	}
 	a = PruneSoftUnionMembers(a)
 	b = PruneSoftUnionMembers(b)
-	if TypeEquals(a, b) {
+	if SameAlternative(a, b) {
 		return a
 	}
 	if preferred, ok := preferArrayOverEmptyRecord(a, b); ok {
 		return preferred
 	}
 	if am, ok := a.(*Map); ok {
-		if bm, ok := b.(*Map); ok && TypeEquals(am.Key, bm.Key) {
+		if bm, ok := b.(*Map); ok && SameAlternative(am.Key, bm.Key) {
 			return newMapWithFlags(am.Key, JoinReturnSlot(am.Value, bm.Value),
 				am.InferredPresence && bm.InferredPresence, am.ExplicitNilWrite || bm.ExplicitNilWrite)
 		}
@@ -180,7 +180,7 @@ func JoinCompatibleRecords(a, b Type) (Type, bool) {
 	if ar.Open || br.Open {
 		builder.SetOpen(true)
 	}
-	if ar.Metatable != nil && br.Metatable != nil && TypeEquals(ar.Metatable, br.Metatable) {
+	if ar.Metatable != nil && br.Metatable != nil && SameAlternative(ar.Metatable, br.Metatable) {
 		builder.Metatable(ar.Metatable)
 	}
 	if ar.HasMapComponent() && br.HasMapComponent() {
@@ -448,7 +448,7 @@ func JoinBranchOutcome(a, b Type) Type {
 		return a
 	}
 
-	if TypeEquals(a, b) {
+	if SameAlternative(a, b) {
 		return a
 	}
 
