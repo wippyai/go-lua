@@ -3,12 +3,51 @@ package core
 import (
 	"testing"
 
+	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/contract"
 	"github.com/wippyai/go-lua/types/db"
 	"github.com/wippyai/go-lua/types/effect"
 	"github.com/wippyai/go-lua/types/kind"
 	"github.com/wippyai/go-lua/types/typ"
 )
+
+func TestFunctionViewKeepsRecursiveOverloadContracts(t *testing.T) {
+	guarantee := effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}
+	view := typ.Func().Param("mode", typ.LiteralString("first")).Param("cb", typ.Func().Build()).
+		Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	withSpec := func(mode string, nested typ.Type, requires constraint.Constraint) *typ.Function {
+		spec := contract.NewSpec().WithRequires(requires).WithEffects(guarantee)
+		fn := typ.Func().Param("mode", typ.LiteralString(mode)).Param("cb", typ.Func().Build()).
+			Returns(view.Returns...).Spec(spec).Build()
+		callback := (&contract.CallbackSpec{}).WithEnvOverlay(map[string]typ.Type{"self": fn, "value": nested})
+		spec.WithCallback(1, callback)
+		return fn
+	}
+	first := withSpec("first", typ.Number, constraint.NotNil{Path: constraint.ParamPath(1)})
+	second := withSpec("second", typ.String, constraint.NotNil{Path: constraint.ParamPath(0)})
+	var previous typ.Type
+	for _, overload := range []typ.Type{typ.NewIntersection(first, second), typ.NewIntersection(second, first)} {
+		projected := PreserveFunctionContracts(view, overload)
+		alternatives, ok := projected.(*typ.Union)
+		if !ok || len(alternatives.Members) != 2 {
+			t.Fatalf("expected two projected overloads, got %v", projected)
+		}
+		got := map[typ.SpecInfo]bool{}
+		for _, member := range alternatives.Members {
+			if !typ.TypeEquals(member, view) {
+				t.Fatalf("expected the declared signature, got %v", member)
+			}
+			got[member.(*typ.Function).Spec] = true
+		}
+		if !got[first.Spec] || !got[second.Spec] {
+			t.Fatal("each projected overload must retain its own recursive contract and preconditions")
+		}
+		if previous != nil && !typ.SameAlternative(previous, projected) {
+			t.Fatal("overload order changed their projected contracts")
+		}
+		previous = projected
+	}
+}
 
 func TestNewEngine(t *testing.T) {
 	e := NewEngine()

@@ -26,12 +26,6 @@ func SameAlternative(a, b Type) bool {
 	return alternativeEquality.compare(a, b, NewGuard(), nil)
 }
 
-// SameSpecBehavior reports whether two function specifications have the same
-// behavior, including the callable contracts of types they reference.
-func SameSpecBehavior(a, b SpecInfo) bool {
-	return equalSpec(a, b, NewGuard(), nil)
-}
-
 type equalityMode bool
 
 const (
@@ -40,7 +34,7 @@ const (
 )
 
 func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
-	if a == b {
+	if sameTypeValue(a, b) {
 		return true
 	}
 	a, resolvedA := unwrapAliasForEquals(a, guard)
@@ -49,7 +43,7 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 		return false
 	}
 
-	if a == b {
+	if sameTypeValue(a, b) {
 		return true
 	}
 
@@ -254,6 +248,19 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 	}
 }
 
+func sameTypeValue(a, b Type) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	// Most compound types are pointers. External types can be values with
+	// slices, maps or interface fields, so their identity may not be comparable.
+	value := reflect.ValueOf(a)
+	if value.Kind() == reflect.Pointer {
+		return a == b
+	}
+	return value.Comparable() && reflect.ValueOf(b).Comparable() && a == b
+}
+
 // Projections and type constraints can carry a callable before the checker
 // substitutes a concrete type. Keep comparing its behavior across that boundary.
 func equalProjectedAlternative(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
@@ -421,7 +428,7 @@ func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGua
 			if used[j] {
 				continue
 			}
-			if member != candidate {
+			if !sameTypeValue(member, candidate) {
 				// Failed probes cannot contribute assumptions to another
 				// comparison. Reuse storage for the entire collision group.
 				clear(branch)

@@ -6,8 +6,40 @@ import (
 
 	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/effect"
+	"github.com/wippyai/go-lua/types/kind"
 	"github.com/wippyai/go-lua/types/typ"
 )
+
+type externalType struct {
+	data any
+}
+
+func (externalType) Kind() kind.Kind { return kind.String }
+func (externalType) Hash() uint64    { return uint64(kind.String) }
+func (t externalType) String() string {
+	return strings.Join(t.data.([]string), " ")
+}
+
+func (t externalType) Equals(other typ.Type) bool {
+	o, ok := other.(externalType)
+	return ok && t.String() == o.String()
+}
+
+func TestCompareSpecWithExternalType(t *testing.T) {
+	withType := func(words ...string) *Spec {
+		typeValue := externalType{data: words}
+		callback := (&CallbackSpec{}).WithEnvOverlay(map[string]typ.Type{"value": typeValue})
+		return NewSpec().WithDefaultReturn(typeValue).WithCallback(0, callback)
+	}
+	a, b, c := withType("same"), withType("same"), withType("different")
+	if !a.Equals(b) || a.Equals(c) {
+		t.Fatal("structural contract comparison should use the external type's equality")
+	}
+	aFn, bFn, cFn := typ.Func().Spec(a).Build(), typ.Func().Spec(b).Build(), typ.Func().Spec(c).Build()
+	if !typ.SameAlternative(aFn, bFn) || typ.SameAlternative(aFn, cFn) {
+		t.Fatal("alternative comparison should use the external type's equality")
+	}
+}
 
 func TestNewSpec(t *testing.T) {
 	spec := NewSpec()

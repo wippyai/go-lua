@@ -18,8 +18,8 @@ func preserveFunctionContracts(view, actual typ.Type, depth int) typ.Type {
 	}
 	switch target := unwrap.Alias(view).(type) {
 	case *typ.Function:
-		if spec := commonFunctionSpec(actual, depth+1); spec != nil && subtype.IsSubtype(actual, target) {
-			return target.WithSpec(spec)
+		if projected := functionContractView(target, actual, depth+1); projected != target && subtype.IsSubtype(actual, target) {
+			return projected
 		}
 	case *typ.Record:
 		result := target
@@ -41,33 +41,32 @@ func preserveFunctionContracts(view, actual typ.Type, depth int) typ.Type {
 	return view
 }
 
-// A union or overload view only retains behavior shared by every alternative.
-func commonFunctionSpec(actual typ.Type, depth int) typ.SpecInfo {
+// Each possible callee retains its own contract on the declared signature.
+// Calling the union applies a guarantee only when every alternative declares it.
+func functionContractView(target *typ.Function, actual typ.Type, depth int) typ.Type {
 	if depth >= typ.DefaultRecursionDepth {
-		return nil
+		return target
 	}
 	var members []typ.Type
 	switch source := unwrap.Alias(actual).(type) {
 	case *typ.Function:
-		return source.Spec
+		if source.Spec != nil {
+			return target.WithSpec(source.Spec)
+		}
+		return target
 	case *typ.Intersection:
 		members = source.Members
 	case *typ.Union:
 		members = source.Members
 	default:
-		return nil
+		return target
 	}
-	var common typ.SpecInfo
-	for i, member := range members {
-		spec := commonFunctionSpec(member, depth+1)
-		if spec == nil {
-			return nil
-		}
-		if i == 0 {
-			common = spec
-		} else if !typ.SameSpecBehavior(common, spec) {
-			return nil
-		}
+	projected := make([]typ.Type, 0, len(members))
+	for _, member := range members {
+		projected = append(projected, functionContractView(target, member, depth+1))
 	}
-	return common
+	if len(projected) == 0 {
+		return target
+	}
+	return typ.NewUnion(projected...)
 }

@@ -44,6 +44,7 @@ package contract
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/effect"
@@ -273,14 +274,14 @@ func (s *Spec) CompareAlternative(other typ.SpecInfo) (bool, [][2]typ.Type) {
 type nestedTypePairs [][2]typ.Type
 
 func (pending *nestedTypePairs) equal(a, b typ.Type) bool {
-	if a == b {
-		return true
-	}
 	if a == nil || b == nil {
-		return false
+		return a == nil && b == nil
 	}
 	if pending == nil {
 		return a.Equals(b)
+	}
+	if reflect.ValueOf(a).Kind() == reflect.Pointer && a == b {
+		return true
 	}
 	// Scalar literals have no nested callable behavior. They are common in
 	// return cases for alternatives with identical signatures.
