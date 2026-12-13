@@ -777,6 +777,33 @@ func TestCorrelationsFromFunctionType_NoImplicitStructuredErrorWithoutMessage(t 
 	}
 }
 
+func TestExplicitReturnGuardWithoutBooleanResult(t *testing.T) {
+	args := typ.NewArray(typ.Any)
+	fn := typ.Func().
+		Param("callback", typ.Any).
+		Returns(typ.NewOptional(typ.String), typ.NewUnion(args, typ.LuaError)).
+		Spec(contract.NewSpec().WithEffects(
+			effect.GuardedReturnType{
+				GuardIndex: 0, TargetIndex: 1, TargetHash: args.Hash(), TargetType: args,
+			},
+			effect.Return{
+				ReturnIndex: 1,
+				Transform:   effect.CallbackReturn{CallbackParam: effect.ParamRef{Index: 0}},
+			},
+		)).Build()
+	call := &cfg.CallInfo{Args: []ast.Expr{&ast.FunctionExpr{}}}
+	synth := func(ast.Expr, cfg.Point) typ.Type { return typ.Func().Returns(typ.String).Build() }
+
+	got := guardedTypeCorrelationsFromCall(fn, call, synth, 1)
+	if len(got) != 1 {
+		t.Fatalf("expected only the explicit guard, got %v", got)
+	}
+	g := got[0]
+	if g.GuardIndex != 0 || g.TargetIndex != 1 || !g.GuardOnTruthy || !typ.TypeEquals(g.TargetType, args) {
+		t.Fatalf("unexpected explicit guard: %+v", g)
+	}
+}
+
 func TestGuardedTypeCorrelationsFromCall_CallbackReturnOnTruthy(t *testing.T) {
 	fnType := typ.Func().
 		Param("f", typ.Any).
