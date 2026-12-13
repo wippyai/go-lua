@@ -415,16 +415,30 @@ func collectInferredTypes(
 		var overlayScratch api.SpecTypes
 		for iter := 0; iter < maxInferIterations; iter++ {
 			changed := false
-			// Every source reads the previous round's evidence. A partial
-			// assignment must be computed again from those inputs, including
-			// pending slots nested inside a table or callable.
-			overlayScratch = mergeSpecTypesSoftInto(overlayScratch, inferred, specTypes)
 			previous := make(api.SpecTypes, len(sccSyms))
+			var partial []cfg.SymbolID
 			for _, sym := range sccSyms {
-				previous[sym] = inferred[sym]
-				if t, ok := inferred[sym]; ok && !typ.IsFinal(t) {
-					delete(inferred, sym)
+				t := inferred[sym]
+				previous[sym] = t
+				if t == nil || typ.IsFinal(t) {
+					continue
 				}
+				evidence := typ.DropPendingAlternatives(t)
+				if evidence == nil {
+					delete(inferred, sym)
+					continue
+				}
+				inferred[sym] = evidence
+				if !typ.IsFinal(evidence) {
+					partial = append(partial, sym)
+				}
+			}
+			overlayScratch = mergeSpecTypesSoftInto(overlayScratch, inferred, specTypes)
+			// A record with a pending field can inform reads in this round.
+			// Recompute it from its sources so its old field does not survive
+			// as a second alternative after the concrete value becomes known.
+			for _, sym := range partial {
+				delete(inferred, sym)
 			}
 			overlay := overlayScratch
 

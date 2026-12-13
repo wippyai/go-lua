@@ -79,3 +79,19 @@ return choose(true)`
 		})
 	}
 }
+
+func TestLoopRecomputesOffsetWithoutLosingIntegerEvidence(t *testing.T) {
+	const source = `local function advance(bytes: string)
+    local offset = 0
+    while offset < #bytes do
+        local ending = math.min(#bytes, offset + 2)
+        offset = ending
+    end
+    return offset
+end
+return advance("abcde")`
+	result := testutil.Check(source, testutil.WithStdlib(), testutil.WithCheckOptions(check.Options{Strict: true}))
+	if len(result.Diagnostics) != 0 {
+		t.Fatalf("offset loop failed strict checking: %v", result.Diagnostics)
+	}
+}
