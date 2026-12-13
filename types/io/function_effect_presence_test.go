@@ -89,6 +89,8 @@ func TestContractMutationTransformWireVersions(t *testing.T) {
 		transform string
 		want      effect.TypeTransform
 	}{
+		{"v13 reserved tag", "", "0000000000", "03", effect.Unchanged{}},
+		{"v14 reserved tag", "545950450e", "0000000000", "03", effect.Unchanged{}},
 		{"v14 unknown tag", "545950450e", "0000000000", "63", effect.Unchanged{}},
 		{"v15 unknown tag", "545950450f", "00", "63", nil},
 		{"v15 container union", "545950450f", "00", "0302000000ffffffff", effect.ContainerElementUnion{

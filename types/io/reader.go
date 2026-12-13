@@ -862,6 +862,8 @@ func (r *typeReader) readEffectLabel() effect.Label {
 
 type readerAdapter struct{ r *typeReader }
 
+func (a *readerAdapter) EffectEncodingVersion() byte { return a.r.version }
+
 func (a *readerAdapter) ReadByte() (byte, error) {
 	return a.r.readByte(), a.r.err
 }

@@ -118,12 +118,9 @@ func (mutateCodec) Decode(r Reader) (Label, error) {
 		return nil, err
 	}
 
-	// Legacy manifests interpret an unknown transform as Unchanged. Decode
-	// the rest of that label so their next field stays aligned. The format
-	// reader decides whether to accept the fallback or propagate the error.
-	transform, transformErr := readTransform(r)
-	if transform == nil {
-		return nil, transformErr
+	transform, err := readTransform(r)
+	if err != nil {
+		return nil, err
 	}
 
 	delta, err := readExpr(r)
@@ -135,7 +132,7 @@ func (mutateCodec) Decode(r Reader) (Label, error) {
 		Target:      ParamRef{Index: int(idx)},
 		Transform:   transform,
 		LengthDelta: delta,
-	}, transformErr
+	}, nil
 }
 
 // returnCodec handles Return effect serialization.
@@ -397,6 +394,16 @@ func readTransform(r Reader) (TypeTransform, error) {
 		return nil, err
 	}
 
+	// Before v15, unknown tags had no payload and meant Unchanged.
+	// Unversioned codec readers also use that layout. Consuming indices
+	// for tag 3 there would read into the length delta and next label.
+	if tag >= transformContainerElementUnion {
+		format, ok := r.(interface{ EffectEncodingVersion() byte })
+		if !ok || format.EffectEncodingVersion() < 15 {
+			return Unchanged{}, nil
+		}
+	}
+
 	switch tag {
 	case transformUnchanged:
 		return Unchanged{}, nil
@@ -425,7 +432,7 @@ func readTransform(r Reader) (TypeTransform, error) {
 
 		return ToArray{Element: ParamRef{Index: int(idx)}}, nil
 	default:
-		return Unchanged{}, fmt.Errorf("unknown transform tag: %d", tag)
+		return nil, fmt.Errorf("unknown transform tag: %d", tag)
 	}
 }
 

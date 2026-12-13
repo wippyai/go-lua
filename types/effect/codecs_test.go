@@ -925,10 +925,25 @@ func TestWriteReadTransform(t *testing.T) {
 	}
 }
 
+func TestUnversionedTransformKeepsNextField(t *testing.T) {
+	r := newMockReader([]byte{3, 2})
+	got, err := readTransform(r)
+	if err != nil || got != (Unchanged{}) {
+		t.Fatalf("transform = %v, %v", got, err)
+	}
+	if next, err := r.ReadByte(); err != nil || next != 2 {
+		t.Fatalf("length expression tag = %d, %v", next, err)
+	}
+}
+
+type v15Reader struct{ Reader }
+
+func (v15Reader) EffectEncodingVersion() byte { return 15 }
+
 // The reader must consume both parameter indices and stop at the next field.
 func TestReadContainerElementUnion(t *testing.T) {
 	wire := []byte{3, 2, 0, 0, 0, 5, 0, 0, 0, 99}
-	r := newMockReader(wire)
+	r := v15Reader{newMockReader(wire)}
 	got, err := readTransform(r)
 	want := ContainerElementUnion{Container: ParamRef{Index: 2}, Value: ParamRef{Index: 5}}
 	if err != nil || got != want {
@@ -938,7 +953,7 @@ func TestReadContainerElementUnion(t *testing.T) {
 		t.Fatalf("next field = %d, %v", next, err)
 	}
 	for _, n := range []int{1, 5} {
-		if _, err := readTransform(newMockReader(wire[:n])); err == nil {
+		if _, err := readTransform(v15Reader{newMockReader(wire[:n])}); err == nil {
 			t.Fatalf("decoded a truncated transform of %d bytes", n)
 		}
 	}
@@ -1263,8 +1278,8 @@ func TestWriteReadTransform_InvalidTag(t *testing.T) {
 	r := newMockReader(w.buf.Bytes())
 
 	decoded, err := readTransform(r)
-	if err == nil {
-		t.Error("missing error for unknown transform")
+	if err != nil {
+		t.Errorf("readTransform() with invalid tag should not error, got %v", err)
 	}
 
 	if _, ok := decoded.(Unchanged); !ok {
