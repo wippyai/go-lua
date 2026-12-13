@@ -504,6 +504,12 @@ func TestCallableAlternativeEquality(t *testing.T) {
 		{"metatable", func(fn *Function) Type {
 			return NewRecord().Metatable(NewRecord().Field("__call", fn).Build()).Build()
 		}},
+		{"sum payload", func(fn *Function) Type { return NewSum("Action", []Variant{{Tag: "run", Types: []Type{fn}}}) }},
+		{"metatype", func(fn *Function) Type { return NewMeta(fn) }},
+		{"field projection", func(fn *Function) Type { return NewFieldAccess(NewRecord().Field("run", fn).Build(), "run") }},
+		{"index projection", func(fn *Function) Type { return NewIndexAccess(NewArray(fn), Integer) }},
+		{"constrained parameter", func(fn *Function) Type { return NewTypeParam("T", fn) }},
+		{"generic constraint", func(fn *Function) Type { return NewGeneric("Filter", []*TypeParam{NewTypeParam("T", fn)}, String) }},
 		{"recursive", func(fn *Function) Type {
 			return NewRecursive("Node", func(self Type) Type {
 				return NewRecord().Field("child", self).Field("f", fn).Build()
@@ -530,5 +536,16 @@ func TestAlternativeEqualityIgnoresUnionOrderForEqualSignatures(t *testing.T) {
 	b := Func().Returns(String).Effects(mockEffect{}).Build()
 	if !SameAlternative(NewUnion(a, b), NewUnion(b, a)) {
 		t.Fatal("the same two alternatives in reverse order compared unequal")
+	}
+}
+
+func TestAlternativeEqualityDoesNotDiscardAnUnvisitedContract(t *testing.T) {
+	var a Type = Func().Returns(String).Build()
+	var b Type = Func().Returns(String).Effects(mockEffect{}).Build()
+	for i := 0; i < DefaultRecursionDepth+2; i++ {
+		a, b = NewArray(a), NewArray(b)
+	}
+	if SameAlternative(a, b) {
+		t.Fatal("comparison stopped before reaching the distinct callable contracts")
 	}
 }

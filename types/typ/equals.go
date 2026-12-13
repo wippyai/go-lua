@@ -34,8 +34,14 @@ const (
 )
 
 func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
-	a = unwrapAliasForEquals(a, guard)
-	b = unwrapAliasForEquals(b, guard)
+	if a == b {
+		return true
+	}
+	a, resolvedA := unwrapAliasForEquals(a, guard)
+	b, resolvedB := unwrapAliasForEquals(b, guard)
+	if mode == alternativeEquality && (!resolvedA || !resolvedB) {
+		return false
+	}
 
 	if a == b {
 		return true
@@ -206,7 +212,7 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 			return false
 		}
 		for i, tp := range va.TypeParams {
-			if !tp.Equals(vb.TypeParams[i]) {
+			if !mode.compare(tp, vb.TypeParams[i], next, seen) {
 				return false
 			}
 		}
@@ -235,26 +241,56 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 		}
 		return mode.compare(va.Body, vb.Body, next, seen)
 	default:
+		if mode == alternativeEquality {
+			return equalProjectedAlternative(a, b, next, seen)
+		}
 		return a.Equals(b)
 	}
 }
 
-func unwrapAliasForEquals(t Type, guard internal.RecursionGuard) Type {
+// Projections and type constraints can carry a callable before the checker
+// substitutes a concrete type. Keep comparing its behavior across that boundary.
+func equalProjectedAlternative(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
+	equal := func(left, right Type) bool {
+		return alternativeEquality.compare(left, right, guard, seen)
+	}
+	switch left := a.(type) {
+	case *TypeParam:
+		right, ok := b.(*TypeParam)
+		return ok && left.Name == right.Name && equal(left.Constraint, right.Constraint)
+	case *FieldAccess:
+		right, ok := b.(*FieldAccess)
+		return ok && left.Field == right.Field && equal(left.Base, right.Base)
+	case *IndexAccess:
+		right, ok := b.(*IndexAccess)
+		return ok && equal(left.Base, right.Base) && equal(left.Index, right.Index)
+	case *Meta:
+		right, ok := b.(*Meta)
+		return ok && equal(left.Of, right.Of)
+	case *Sum:
+		right, ok := b.(*Sum)
+		return ok && left.equalVariants(right, equal)
+	default:
+		return a.Equals(b)
+	}
+}
+
+func unwrapAliasForEquals(t Type, guard internal.RecursionGuard) (Type, bool) {
 	for t != nil {
 		t = unwrapTransparentWrappers(t)
 		next, ok := guard.Enter(t)
 		if !ok {
-			return nil
+			return nil, false
 		}
 		guard = next
 
 		alias, ok := t.(*Alias)
 		if !ok {
-			return t
+			return t, true
 		}
 		t = alias.UnaliasedTarget()
 	}
-	return nil
+	return nil, true
 }
 
 func needsCycleCheck(k kind.Kind) bool {
