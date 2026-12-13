@@ -28,6 +28,8 @@ func TestSelectedFunctionOnlyKeepsSharedErrorContract(t *testing.T) {
 		Field("safeFactory", factory(checked)).Field("looseFactory", factory(fn)).Field("otherFactory", factory(other)).
 		Field("selected", typ.NewUnion(checked, fn)).Field("reversed", typ.NewUnion(fn, checked)).Build())
 	const program = `local batch = require("batch")
+type Reader = () -> (number?, string?)
+type Factory = () -> Reader
 local function use(flag: boolean)
     %s
     local value, problem = f()
@@ -48,6 +50,12 @@ return use(false)`
 		{"selected factory", "local factory = flag and batch.safeFactory or batch.looseFactory; local f = factory()", true},
 		{"reversed factories", "local factory = flag and batch.looseFactory or batch.safeFactory; local f = factory()", true},
 		{"both checked factories", "local factory = flag and batch.safeFactory or batch.otherFactory; local f = factory()", false},
+		{"annotated factory", "local factory: Factory = flag and batch.safeFactory or batch.looseFactory; local f = function() return factory()() end", true},
+		{"annotated factory reversed", "local factory: Factory = flag and batch.looseFactory or batch.safeFactory; local f = function() return factory()() end", true},
+		{"annotated factories both checked", "local factory: Factory = flag and batch.safeFactory or batch.otherFactory; local f = function() return factory()() end", false},
+		{"cast factory", "local factory = (flag and batch.safeFactory or batch.looseFactory) :: Factory; local f = factory()", true},
+		{"cast factory reversed", "local factory = (flag and batch.looseFactory or batch.safeFactory) :: Factory; local f = factory()", true},
+		{"cast factories both checked", "local factory = (flag and batch.safeFactory or batch.otherFactory) :: Factory; local f = factory()", false},
 		{"record", "local f = (flag and {call=batch.run} or {call=batch.loose}).call", true},
 		{"record reversed", "local f = (flag and {call=batch.loose} or {call=batch.run}).call", true},
 		{"conditional assignment", "local f = batch.run; if flag then f = batch.loose end", true},
@@ -59,7 +67,7 @@ return use(false)`
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := fmt.Sprintf(program, tc.selection)
-			if tc.name == "checked first" || tc.name == "selected factory" {
+			if tc.name == "checked first" || tc.name == "selected factory" || tc.name == "annotated factory" || tc.name == "cast factory" {
 				vm := lua.NewState()
 				defer vm.Close()
 				err := vm.DoString(`require = function()

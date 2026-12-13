@@ -65,7 +65,7 @@ func commonFunctionSpec(actual typ.Type, depth int) typ.SpecInfo {
 		}
 		if i == 0 {
 			common = spec
-		} else if !common.Equals(spec) {
+		} else if !typ.SameSpecBehavior(common, spec) {
 			return nil
 		}
 	}

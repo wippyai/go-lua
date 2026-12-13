@@ -26,6 +26,12 @@ func SameAlternative(a, b Type) bool {
 	return alternativeEquality.compare(a, b, NewGuard(), nil)
 }
 
+// SameSpecBehavior reports whether two function specifications have the same
+// behavior, including the callable contracts of types they reference.
+func SameSpecBehavior(a, b SpecInfo) bool {
+	return equalSpec(a, b, NewGuard(), nil)
+}
+
 type equalityMode bool
 
 const (
