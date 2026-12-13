@@ -330,9 +330,9 @@ func (mode equalityMode) equalMembers(a, b []Type, guard internal.RecursionGuard
 	}
 	for i := 0; i < len(a); {
 		end := i + 1
-		if mode == alternativeEquality && end < len(a) {
+		if mode == alternativeEquality && end < len(a) && a[i].Hash() == b[i].Hash() {
 			h := a[i].Hash()
-			for end < len(a) && a[end].Hash() == h && b[end].Hash() == h && b[i].Hash() == h {
+			for end < len(a) && a[end].Hash() == h && b[end].Hash() == h {
 				end++
 			}
 		}
@@ -355,7 +355,7 @@ func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGua
 		for j, candidate := range b {
 			// A failed candidate must not leave a coinductive equality
 			// assumption for another candidate in the same bucket.
-			if !used[j] && (member == candidate || mode.compare(member, candidate, guard, maps.Clone(seen))) {
+			if !used[j] && (member == candidate || mode.compare(member, candidate, guard, copyAssumptions(seen))) {
 				used[j] = true
 				found = true
 				break
@@ -366,4 +366,12 @@ func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGua
 		}
 	}
 	return true
+}
+
+// Keep the original comparison's small cycle map on the stack. Only a tied
+// member needs its own copy of the assumptions from the parent comparison.
+func copyAssumptions(seen map[typePair]bool) map[typePair]bool {
+	branch := make(map[typePair]bool, len(seen))
+	maps.Copy(branch, seen)
+	return branch
 }
