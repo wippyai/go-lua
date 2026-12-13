@@ -118,9 +118,12 @@ func (mutateCodec) Decode(r Reader) (Label, error) {
 		return nil, err
 	}
 
-	transform, err := readTransform(r)
-	if err != nil {
-		return nil, err
+	// Legacy manifests interpret an unknown transform as Unchanged. Decode
+	// the rest of that label so their next field stays aligned. The format
+	// reader decides whether to accept the fallback or propagate the error.
+	transform, transformErr := readTransform(r)
+	if transform == nil {
+		return nil, transformErr
 	}
 
 	delta, err := readExpr(r)
@@ -132,7 +135,7 @@ func (mutateCodec) Decode(r Reader) (Label, error) {
 		Target:      ParamRef{Index: int(idx)},
 		Transform:   transform,
 		LengthDelta: delta,
-	}, nil
+	}, transformErr
 }
 
 // returnCodec handles Return effect serialization.
@@ -422,7 +425,7 @@ func readTransform(r Reader) (TypeTransform, error) {
 
 		return ToArray{Element: ParamRef{Index: int(idx)}}, nil
 	default:
-		return Unchanged{}, nil
+		return Unchanged{}, fmt.Errorf("unknown transform tag: %d", tag)
 	}
 }
 

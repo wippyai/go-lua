@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/wippyai/go-lua/types/constraint"
+	"github.com/wippyai/go-lua/types/contract"
 	"github.com/wippyai/go-lua/types/effect"
 	"github.com/wippyai/go-lua/types/typ"
 )
@@ -68,6 +71,54 @@ func TestInvalidFunctionEffects(t *testing.T) {
 		if !errors.Is(r.err, ErrCorruptedData) {
 			t.Fatalf("decoding %x: %v", raw, r.err)
 		}
+	}
+}
+
+func TestContractMutationTransformWireVersions(t *testing.T) {
+	const function = "0c00000000000000000000000000"
+	const contractPrefix = "01" + // contract present
+		"010000000000000001000000000000000000000000000000" + // conditions and expression constraints
+		"02000000060000006d757461746500000000" // two effects, first mutates parameter 0
+	const contractSuffix = "0201000000" + // add one to the length
+		"050000007468726f77" + // second effect throws
+		"00000000000000" // closed row, no callbacks, return spec, or refinement
+	for _, tc := range []struct {
+		name      string
+		header    string
+		row       string
+		transform string
+		want      effect.TypeTransform
+	}{
+		{"v14 unknown tag", "545950450e", "0000000000", "63", effect.Unchanged{}},
+		{"v15 unknown tag", "545950450f", "00", "63", nil},
+		{"v15 container union", "545950450f", "00", "0302000000ffffffff", effect.ContainerElementUnion{
+			Container: effect.ParamRef{Index: 2}, Value: effect.ParamRef{Index: -1},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire, err := hex.DecodeString(tc.header + function + tc.row + contractPrefix + tc.transform + contractSuffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Decode(wire)
+			if tc.want == nil {
+				if err == nil || !strings.Contains(err.Error(), "unknown transform tag") {
+					t.Fatalf("expected unknown transform tag error, got %v, %v", got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := effect.Row{Labels: []effect.Label{
+				effect.Mutate{Target: effect.ParamRef{Index: 0}, Transform: tc.want, LengthDelta: constraint.Const{Value: 1}},
+				effect.Throw{},
+			}}
+			spec := contract.ExtractSpec(got)
+			if spec == nil || !want.Equals(spec.Effects) {
+				t.Fatalf("contract = %v, want effects %v", spec, want)
+			}
+		})
 	}
 }
 

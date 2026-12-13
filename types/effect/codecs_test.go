@@ -1263,8 +1263,8 @@ func TestWriteReadTransform_InvalidTag(t *testing.T) {
 	r := newMockReader(w.buf.Bytes())
 
 	decoded, err := readTransform(r)
-	if err != nil {
-		t.Errorf("readTransform() with invalid tag should not error, got %v", err)
+	if err == nil {
+		t.Error("missing error for unknown transform")
 	}
 
 	if _, ok := decoded.(Unchanged); !ok {
