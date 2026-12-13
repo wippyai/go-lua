@@ -263,8 +263,8 @@ func (s *Spec) Equals(other any) bool {
 	return s.equal(other, nil)
 }
 
-// CompareAlternative checks the contract metadata and returns the nested types
-// the caller must still compare using its existing recursion guard.
+// CompareAlternative reports whether the contract metadata agrees and returns
+// the nested type pairs that typ.SameAlternative still needs to compare.
 func (s *Spec) CompareAlternative(other typ.SpecInfo) (bool, [][2]typ.Type) {
 	var pending nestedTypePairs
 	ok := s.equal(other, &pending)

@@ -20,8 +20,8 @@ func TypeEquals(a, b Type) bool {
 	return structuralEquality.compare(a, b, NewGuard(), nil)
 }
 
-// SameAlternative reports whether choosing either value yields the same type
-// and callable behavior. Flow joins use it before discarding an alternative.
+// SameAlternative reports whether it can establish that choosing either value
+// yields the same type and callable behavior.
 func SameAlternative(a, b Type) bool {
 	return alternativeEquality.compare(a, b, NewGuard(), nil)
 }
@@ -34,7 +34,7 @@ const (
 )
 
 func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
-	if sameTypeValue(a, b) {
+	if sameValue(a, b) {
 		return true
 	}
 	a, resolvedA := unwrapAliasForEquals(a, guard)
@@ -43,7 +43,7 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 		return false
 	}
 
-	if sameTypeValue(a, b) {
+	if sameValue(a, b) {
 		return true
 	}
 
@@ -248,11 +248,11 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 	}
 }
 
-func sameTypeValue(a, b Type) bool {
+func sameValue(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	// Most compound types are pointers. External types can be values with
+	// Most compound types and specs are pointers. External implementations may have
 	// slices, maps or interface fields, so their identity may not be comparable.
 	value := reflect.ValueOf(a)
 	if value.Kind() == reflect.Pointer {
@@ -365,14 +365,14 @@ func typeStringGuard(t Type, guard internal.RecursionGuard) string {
 }
 
 func equalSpec(a, b SpecInfo, guard internal.RecursionGuard, seen map[typePair]bool) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
+	if sameValue(a, b) {
+		return true
 	}
 	spec, ok := a.(interface {
 		CompareAlternative(SpecInfo) (bool, [][2]Type)
 	})
-	if !ok {
-		return a.Equals(b)
+	if !ok || reflect.TypeOf(a) != reflect.TypeOf(b) {
+		return false
 	}
 	ok, nested := spec.CompareAlternative(b)
 	if !ok {
@@ -428,7 +428,7 @@ func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGua
 			if used[j] {
 				continue
 			}
-			if !sameTypeValue(member, candidate) {
+			if !sameValue(member, candidate) {
 				// Failed probes cannot contribute assumptions to another
 				// comparison. Reuse storage for the entire collision group.
 				clear(branch)
