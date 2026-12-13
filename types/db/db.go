@@ -89,7 +89,7 @@ func (db *DB) InternType(t typ.Type) typ.Type {
 	}
 
 	value := db.Intern(t.Hash(), func() any { return t }, func(existing, candidate any) bool {
-		return typ.TypeEquals(existing.(typ.Type), candidate.(typ.Type))
+		return typ.SameAlternative(existing.(typ.Type), candidate.(typ.Type))
 	})
 
 	return value.(typ.Type)

@@ -1297,10 +1297,6 @@ func guardedTypeCorrelationsFromCall(
 	if fn == nil {
 		return nil
 	}
-	guardIdx, ok := firstBooleanReturnIndex(fn)
-	if !ok {
-		return nil
-	}
 	spec := contract.ExtractSpec(fnType)
 	if spec == nil {
 		return nil
@@ -1325,6 +1321,10 @@ func guardedTypeCorrelationsFromCall(
 			continue
 		}
 		cb, ok := ret.Transform.(effect.CallbackReturn)
+		if !ok {
+			continue
+		}
+		guardIdx, ok := firstBooleanReturnIndex(fn)
 		if !ok {
 			continue
 		}

@@ -3,10 +3,51 @@ package core
 import (
 	"testing"
 
+	"github.com/wippyai/go-lua/types/constraint"
+	"github.com/wippyai/go-lua/types/contract"
 	"github.com/wippyai/go-lua/types/db"
+	"github.com/wippyai/go-lua/types/effect"
 	"github.com/wippyai/go-lua/types/kind"
 	"github.com/wippyai/go-lua/types/typ"
 )
+
+func TestFunctionViewKeepsRecursiveOverloadContracts(t *testing.T) {
+	guarantee := effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}
+	view := typ.Func().Param("mode", typ.LiteralString("first")).Param("cb", typ.Func().Build()).
+		Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	withSpec := func(mode string, nested typ.Type, requires constraint.Constraint) *typ.Function {
+		spec := contract.NewSpec().WithRequires(requires).WithEffects(guarantee)
+		fn := typ.Func().Param("mode", typ.LiteralString(mode)).Param("cb", typ.Func().Build()).
+			Returns(view.Returns...).Spec(spec).Build()
+		callback := (&contract.CallbackSpec{}).WithEnvOverlay(map[string]typ.Type{"self": fn, "value": nested})
+		spec.WithCallback(1, callback)
+		return fn
+	}
+	first := withSpec("first", typ.Number, constraint.NotNil{Path: constraint.ParamPath(1)})
+	second := withSpec("second", typ.String, constraint.NotNil{Path: constraint.ParamPath(0)})
+	var previous typ.Type
+	for _, overload := range []typ.Type{typ.NewIntersection(first, second), typ.NewIntersection(second, first)} {
+		projected := PreserveFunctionContracts(view, overload)
+		alternatives, ok := projected.(*typ.Union)
+		if !ok || len(alternatives.Members) != 2 {
+			t.Fatalf("expected two projected overloads, got %v", projected)
+		}
+		got := map[typ.SpecInfo]bool{}
+		for _, member := range alternatives.Members {
+			if !typ.TypeEquals(member, view) {
+				t.Fatalf("expected the declared signature, got %v", member)
+			}
+			got[member.(*typ.Function).Spec] = true
+		}
+		if !got[first.Spec] || !got[second.Spec] {
+			t.Fatal("each projected overload must retain its own recursive contract and preconditions")
+		}
+		if previous != nil && !typ.SameAlternative(previous, projected) {
+			t.Fatal("overload order changed their projected contracts")
+		}
+		previous = projected
+	}
+}
 
 func TestNewEngine(t *testing.T) {
 	e := NewEngine()
@@ -175,5 +216,45 @@ func TestEngine_Callable_NonFunction(t *testing.T) {
 	_, ok := e.Callable(nil, typ.String)
 	if ok {
 		t.Error("string should not be callable")
+	}
+}
+
+func TestEngineFieldKeepsCallableContractForEachRecord(t *testing.T) {
+	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	factory := func(result *typ.Function) *typ.Function {
+		return typ.Func().Returns(plain).Spec(contract.NewSpec().WithDefaultReturn(result)).Build()
+	}
+	safe, loose := factory(checked), factory(plain)
+	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}, {safe, loose}, {loose, safe}} {
+		engine := NewEngine()
+		ctx := db.NewQueryContext(db.New())
+		for _, fn := range order {
+			record := typ.NewRecord().Field("run", fn).Build()
+			field, ok := engine.Field(ctx, record, "run")
+			if !ok || !typ.SameAlternative(fn, field) {
+				t.Errorf("field lookup returned a different function for a record with contract %v", fn.Spec)
+			}
+		}
+	}
+}
+
+func TestFieldUsesInstantiatedBodyContract(t *testing.T) {
+	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	wrap := func(fn *typ.Function) typ.Type {
+		param := typ.NewTypeParam("T", nil)
+		record := typ.NewRecord().Field("run", fn).Field("value", param).Build()
+		return typ.Instantiate(typ.NewGeneric("Box", []*typ.TypeParam{param}, record), typ.String)
+	}
+	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}} {
+		engine := NewEngine()
+		ctx := db.NewQueryContext(db.New())
+		for _, fn := range order {
+			field, ok := engine.Field(ctx, wrap(fn), "run")
+			if !ok || !typ.SameAlternative(fn, field) {
+				t.Errorf("field contract changed for %v: got %v, ok=%v", fn.Spec, field, ok)
+			}
+		}
 	}
 }

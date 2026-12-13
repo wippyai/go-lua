@@ -233,14 +233,16 @@ type LState struct {
 	reg             *registry
 	stack           callFrameStack
 	currentFrame    *callFrame
-	wrapped         bool
-	waitingOnResume bool // executing a child synchronously through resume
+	wrapped         bool          // current resume came through coroutine.wrap
+	waitingOnResume bool          // executing a child synchronously through resume
+	forwardedTo     *callFrameExt // Continuation waiting for this particular system yield.
 	uvcache         *Upvalue
 	mainLoop        func(*LState, *callFrame)
 	ctx             context.Context
 	ctxCancelFn     context.CancelFunc
 	ctxDone         <-chan struct{}
 	frameExt        map[int16]*callFrameExt // lazy-allocated frame extensions keyed by Idx
+	yieldBarrier    yieldBarrier            // synchronous native callback boundary
 	yieldState      uint8                   // 0=not yielded, 1=system yield, 2=user yield
 	resumeTop       int32                   // fixed result top plus one, zero for open results
 	yieldCont       uint8                   // pending yield continuation type for Lua frames

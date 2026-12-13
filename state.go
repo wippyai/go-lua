@@ -169,6 +169,24 @@ const (
 	yieldUser   uint8 = 2 // coroutine.yield (caught by the immediate resumer)
 )
 
+// A synchronous native callback cannot suspend its Go caller. User yields in a
+// nested coroutine return to the callback, while system yields cross it.
+type yieldBarrier uint8
+
+const (
+	allowYields yieldBarrier = iota
+	blockSystemYields
+	blockAllYields
+)
+
+// A synchronous library call must finish before its Go caller can consume
+// the callback's return values. Restore the enclosing boundary even on error.
+func (ls *LState) blockCallbackYields() func() {
+	previous := ls.yieldBarrier
+	ls.yieldBarrier = blockAllYields
+	return func() { ls.yieldBarrier = previous }
+}
+
 // callFrameExt holds rarely-used fields for protected calls and continuations.
 // Allocated lazily only when needed.
 type callFrameExt struct {
@@ -706,6 +724,7 @@ func (ls *LState) isStarted() bool {
 }
 
 func (ls *LState) kill() {
+	ls.invalidateForwardedYield()
 	ls.closeUpvalues(0)
 	// Dead coroutines retain their frames for debug inspection, but cannot resume.
 	ls.clearYieldContinuation()
@@ -1893,6 +1912,13 @@ func (ls *LState) CallK(nargs, nret int, cont LGContinuation, ctx any) {
 	}
 }
 
+// A message handler runs synchronously, even when the protected body can yield.
+func (ls *LState) callMessageHandler() {
+	restore := ls.blockCallbackYields()
+	defer restore()
+	ls.Call(1, 1)
+}
+
 func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 	err = nil
 	sp := ls.stack.Sp()
@@ -1938,7 +1964,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 						ls.reg.SetTop(base)
 					}
 				}()
-				ls.Call(1, 1)
+				ls.callMessageHandler()
 				err = newApiError(ApiErrorError, ls.Get(-1))
 			} else if len(err.(*ApiError).StackTrace) == 0 {
 				err.(*ApiError).StackTrace = ls.stackTrace(0)
@@ -2019,11 +2045,15 @@ func (ls *LState) activeThread(th *LState) bool {
 
 // runChild marks the resumer as normal for the lifetime of the call. Restore
 // its previous state on yield, completion and panic, including reentrant Go calls.
-func (ls *LState) runChild(th *LState) {
+func (ls *LState) runChild(th *LState, failure LValue, wrapped bool) {
+	// Invalidate with the previous caller's convention before installing
+	// the convention for this resume.
+	th.invalidateForwardedYield()
+	th.wrapped = wrapped
 	previous := ls.waitingOnResume
 	ls.waitingOnResume = true
 	defer func() { ls.waitingOnResume = previous }()
-	threadRun(th)
+	threadRun(th, failure)
 }
 
 func (ls *LState) Status(th *LState) string {
@@ -2088,7 +2118,7 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th)
+	ls.runChild(th, nil, false)
 	haserror := LVIsFalse(ls.Get(top + 1))
 	ret := make([]LValue, 0, ls.GetTop())
 	for idx := top + 2; idx <= ls.GetTop(); idx++ {
@@ -2112,6 +2142,20 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	return ResumeYield, ret, nil
 }
 
+// CheckSystemYield raises a Lua error if a native function cannot yield to
+// its host from the current call. Call it before committing a side effect
+// that requires suspension, such as registering a waiter. It does not
+// suspend the thread or change its stack on success. A local coroutine.yield
+// may be allowed even when forwarding a host operation is forbidden.
+func (ls *LState) CheckSystemYield() {
+	if ls.yieldBarrier != allowYields {
+		ls.RaiseError("attempt to yield across a native-call boundary")
+	}
+	if ls.Parent == nil {
+		ls.RaiseError("can not yield from outside of a coroutine")
+	}
+}
+
 func (ls *LState) Yield(values ...LValue) int {
 	ls.SetTop(0)
 	for _, lv := range values {
@@ -2123,6 +2167,21 @@ func (ls *LState) Yield(values ...LValue) int {
 // ResumeInto is like Resume but uses a pre-allocated buffer for return values.
 // This avoids allocations in the hot path.
 func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ...LValue) (ResumeState, []LValue, error) {
+	return ls.resumeInto(th, fn, retBuf, args, nil)
+}
+
+// ResumeErrorInto resumes a suspended system yield by raising cause at the
+// yielding call. Protected calls and nested coroutines observe Lua's normal
+// error boundaries. The host must associate cause with the current suspension
+// of th. retBuf may be reused as in ResumeInto.
+func (ls *LState) ResumeErrorInto(th *LState, retBuf []LValue, cause LValue) (ResumeState, []LValue, error) {
+	if th == nil || th.G != ls.G || th.yieldState != yieldSystem || cause == nil {
+		return ResumeError, nil, newApiErrorS(ApiErrorRun, "expected a suspended system yield and a Lua error value")
+	}
+	return ls.resumeInto(th, nil, retBuf, nil, cause)
+}
+
+func (ls *LState) resumeInto(th *LState, fn *LFunction, retBuf, args []LValue, failure LValue) (ResumeState, []LValue, error) {
 	if ls.activeThread(th) {
 		return ResumeError, nil, newApiErrorS(ApiErrorRun, "can not resume a running thread")
 	}
@@ -2172,7 +2231,7 @@ func (ls *LState) ResumeInto(th *LState, fn *LFunction, retBuf []LValue, args ..
 	top := ls.GetTop()
 	th.adjustResumeResults()
 	th.yieldState = yieldNone // Clear yield flag for new resume
-	ls.runChild(th)
+	ls.runChild(th, failure, false)
 	haserror := LVIsFalse(ls.Get(top + 1))
 
 	// Reuse provided buffer if possible

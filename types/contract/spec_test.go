@@ -6,8 +6,102 @@ import (
 
 	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/effect"
+	"github.com/wippyai/go-lua/types/kind"
 	"github.com/wippyai/go-lua/types/typ"
 )
+
+type externalType struct {
+	data any
+}
+
+func (externalType) Kind() kind.Kind { return kind.String }
+func (externalType) Hash() uint64    { return uint64(kind.String) }
+func (t externalType) String() string {
+	return strings.Join(t.data.([]string), " ")
+}
+
+func (t externalType) Equals(other typ.Type) bool {
+	o, ok := other.(externalType)
+	return ok && t.String() == o.String()
+}
+
+func TestCompareSpecWithExternalType(t *testing.T) {
+	withType := func(words ...string) *Spec {
+		typeValue := externalType{data: words}
+		callback := (&CallbackSpec{}).WithEnvOverlay(map[string]typ.Type{"value": typeValue})
+		return NewSpec().WithDefaultReturn(typeValue).WithCallback(0, callback)
+	}
+	a, b, c := withType("same"), withType("same"), withType("different")
+	if !a.Equals(b) || a.Equals(c) {
+		t.Fatal("structural contract comparison should use the external type's equality")
+	}
+	aFn, bFn, cFn := typ.Func().Spec(a).Build(), typ.Func().Spec(b).Build(), typ.Func().Spec(c).Build()
+	if !typ.SameAlternative(aFn, bFn) || typ.SameAlternative(aFn, cFn) {
+		t.Fatal("alternative comparison should use the external type's equality")
+	}
+}
+
+type opaqueSpec struct {
+	value typ.Type
+}
+
+func (*opaqueSpec) IsSpecInfo() {}
+
+func (*opaqueSpec) Equals(other any) bool {
+	switch other.(type) {
+	case *opaqueSpec, *alternativeSpec:
+		return true
+	default:
+		return false
+	}
+}
+
+type alternativeSpec struct {
+	*opaqueSpec
+}
+
+func (s *alternativeSpec) CompareAlternative(other typ.SpecInfo) (bool, [][2]typ.Type) {
+	o, ok := other.(*alternativeSpec)
+	if !ok {
+		return false, nil
+	}
+	return true, [][2]typ.Type{{s.value, o.value}}
+}
+
+func TestSameAlternativeWithExternalSpec(t *testing.T) {
+	returning := func(value typ.Type) *typ.Function {
+		return typ.Func().Returns(typ.String).Spec(NewSpec().WithDefaultReturn(value)).Build()
+	}
+	with := &opaqueSpec{value: returning(typ.LiteralString("ok"))}
+	equivalent := &opaqueSpec{value: returning(typ.LiteralString("ok"))}
+	different := &opaqueSpec{value: returning(typ.LiteralString("error"))}
+	for _, tc := range []struct {
+		name        string
+		left, right typ.SpecInfo
+		equivalent  bool
+	}{
+		{"one comparator", with, &alternativeSpec{different}, false},
+		{"distinct opaque specs", with, different, false},
+		{"same opaque spec", with, with, true},
+		{"equivalent nested contracts", &alternativeSpec{with}, &alternativeSpec{equivalent}, true},
+		{"different nested contracts", &alternativeSpec{with}, &alternativeSpec{different}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.left.Equals(tc.right) || !tc.right.Equals(tc.left) {
+				t.Fatal("the legacy spec comparison should agree in both orders")
+			}
+			a, b := typ.Func().Spec(tc.left).Build(), typ.Func().Spec(tc.right).Build()
+			for _, order := range [][2]*typ.Function{{a, b}, {b, a}} {
+				if got := typ.SameAlternative(order[0], order[1]); got != tc.equivalent {
+					t.Fatalf("SameAlternative = %t, want %t", got, tc.equivalent)
+				}
+				if _, union := typ.NewUnion(order[0], order[1]).(*typ.Union); union == tc.equivalent {
+					t.Fatalf("union retained both alternatives = %t, want %t", union, !tc.equivalent)
+				}
+			}
+		})
+	}
+}
 
 func TestNewSpec(t *testing.T) {
 	spec := NewSpec()
