@@ -8,6 +8,7 @@ import (
 	lua "github.com/wippyai/go-lua"
 	"github.com/wippyai/go-lua/compiler/check"
 	"github.com/wippyai/go-lua/compiler/check/tests/testutil"
+	"github.com/wippyai/go-lua/types/constraint"
 	"github.com/wippyai/go-lua/types/contract"
 	"github.com/wippyai/go-lua/types/effect"
 	"github.com/wippyai/go-lua/types/io"
@@ -73,6 +74,41 @@ end`)
 				}
 			} else if len(errors) != 0 {
 				t.Fatalf("both alternatives guarantee the result: %v", errors)
+			}
+		})
+	}
+}
+
+// Each function has the same numeric signature but promises its own literal.
+func literalReturnContract(n int) typ.Type {
+	spec := contract.NewSpec().WithReturnCase(constraint.TrueCondition(), typ.LiteralInt(int64(n)))
+	return typ.Func().Returns(typ.Integer).Spec(spec).Build()
+}
+
+func TestSameSignatureUnionsRetainEachReturnContract(t *testing.T) {
+	left := typ.NewUnion(literalReturnContract(0), literalReturnContract(1), literalReturnContract(2))
+	reversed := typ.NewUnion(literalReturnContract(2), literalReturnContract(1), literalReturnContract(0))
+	changed := typ.NewUnion(literalReturnContract(2), literalReturnContract(1), literalReturnContract(3))
+	if !typ.SameAlternative(left, reversed) || typ.SameAlternative(left, changed) {
+		t.Fatal("equal-signature unions must distinguish the set of return guarantees")
+	}
+}
+
+func BenchmarkReorderedCallableContracts(b *testing.B) {
+	for _, size := range []int{2, 8, 32, 64} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			left, right := make([]typ.Type, size), make([]typ.Type, size)
+			for i := range left {
+				left[i] = literalReturnContract(i)
+				right[size-i-1] = literalReturnContract(i)
+			}
+			a, z := typ.NewUnion(left...), typ.NewUnion(right...)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if !typ.SameAlternative(a, z) {
+					b.Fatal("reordered contracts compared unequal")
+				}
 			}
 		})
 	}

@@ -350,28 +350,29 @@ func (mode equalityMode) equalMembers(a, b []Type, guard internal.RecursionGuard
 
 func (mode equalityMode) matchHashGroup(a, b []Type, guard internal.RecursionGuard, seen map[typePair]bool) bool {
 	used := make([]bool, len(b))
+	branch := make(map[typePair]bool, len(seen)+1)
 	for _, member := range a {
 		found := false
 		for j, candidate := range b {
-			// A failed candidate must not leave a coinductive equality
-			// assumption for another candidate in the same bucket.
-			if !used[j] && (member == candidate || mode.compare(member, candidate, guard, copyAssumptions(seen))) {
-				used[j] = true
-				found = true
-				break
+			if used[j] {
+				continue
 			}
+			if member != candidate {
+				// Failed probes cannot contribute assumptions to another
+				// comparison. Reuse storage for the entire collision group.
+				clear(branch)
+				maps.Copy(branch, seen)
+				if !mode.compare(member, candidate, guard, branch) {
+					continue
+				}
+			}
+			used[j] = true
+			found = true
+			break
 		}
 		if !found {
 			return false
 		}
 	}
 	return true
-}
-
-// Keep the original comparison's small cycle map on the stack. Only a tied
-// member needs its own copy of the assumptions from the parent comparison.
-func copyAssumptions(seen map[typePair]bool) map[typePair]bool {
-	branch := make(map[typePair]bool, len(seen))
-	maps.Copy(branch, seen)
-	return branch
 }
