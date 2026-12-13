@@ -155,7 +155,7 @@ func (mode equalityMode) compare(a, b Type, guard internal.RecursionGuard, seen 
 		if !ok || len(va.TypeParams) != len(vb.TypeParams) {
 			return false
 		}
-		if mode == alternativeEquality && (!equalBehavior(va.Spec, vb.Spec) ||
+		if mode == alternativeEquality && (!equalSpec(va.Spec, vb.Spec, next, seen) ||
 			!equalBehavior(va.Effects, vb.Effects) || !equalBehavior(va.Refinement, vb.Refinement)) {
 			return false
 		}
@@ -313,6 +313,28 @@ func typeStringGuard(t Type, guard internal.RecursionGuard) string {
 	return WithGuard(t, guard, "...", func(internal.RecursionGuard) string {
 		return t.String()
 	})
+}
+
+func equalSpec(a, b SpecInfo, guard internal.RecursionGuard, seen map[typePair]bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	spec, ok := a.(interface {
+		CompareAlternative(SpecInfo) (bool, [][2]Type)
+	})
+	if !ok {
+		return a.Equals(b)
+	}
+	ok, nested := spec.CompareAlternative(b)
+	if !ok {
+		return false
+	}
+	for _, pair := range nested {
+		if !alternativeEquality.compare(pair[0], pair[1], guard, seen) {
+			return false
+		}
+	}
+	return true
 }
 
 func equalBehavior(a, b internal.Equaler) bool {

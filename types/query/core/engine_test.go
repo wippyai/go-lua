@@ -183,13 +183,17 @@ func TestEngine_Callable_NonFunction(t *testing.T) {
 func TestEngineFieldKeepsCallableContractForEachRecord(t *testing.T) {
 	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
 	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
-	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}} {
+	factory := func(result *typ.Function) *typ.Function {
+		return typ.Func().Returns(plain).Spec(contract.NewSpec().WithDefaultReturn(result)).Build()
+	}
+	safe, loose := factory(checked), factory(plain)
+	for _, order := range [][]*typ.Function{{plain, checked}, {checked, plain}, {safe, loose}, {loose, safe}} {
 		engine := NewEngine()
 		ctx := db.NewQueryContext(db.New())
 		for _, fn := range order {
 			record := typ.NewRecord().Field("run", fn).Build()
 			field, ok := engine.Field(ctx, record, "run")
-			if !ok || !contract.ExtractSpec(fn).Equals(contract.ExtractSpec(field)) {
+			if !ok || !typ.SameAlternative(fn, field) {
 				t.Errorf("field lookup returned a different function for a record with contract %v", fn.Spec)
 			}
 		}

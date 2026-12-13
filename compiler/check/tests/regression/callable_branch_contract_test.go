@@ -20,8 +20,12 @@ func TestSelectedFunctionOnlyKeepsSharedErrorContract(t *testing.T) {
 	errorReturn := contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1})
 	checked := fn.WithSpec(errorReturn)
 	other := fn.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	factory := func(result typ.Type) *typ.Function {
+		return typ.Func().Returns(fn).Spec(contract.NewSpec().WithDefaultReturn(result)).Build()
+	}
 	m := io.NewManifest("batch")
 	m.SetExport(typ.NewRecord().Field("run", checked).Field("loose", fn).Field("other", other).
+		Field("safeFactory", factory(checked)).Field("looseFactory", factory(fn)).Field("otherFactory", factory(other)).
 		Field("selected", typ.NewUnion(checked, fn)).Field("reversed", typ.NewUnion(fn, checked)).Build())
 	const program = `local batch = require("batch")
 local function use(flag: boolean)
@@ -41,6 +45,9 @@ return use(false)`
 		{"both checked", "local f = flag and batch.run or batch.other", false},
 		{"imported union", "local f = batch.selected", true},
 		{"imported union reversed", "local f = batch.reversed", true},
+		{"selected factory", "local factory = flag and batch.safeFactory or batch.looseFactory; local f = factory()", true},
+		{"reversed factories", "local factory = flag and batch.looseFactory or batch.safeFactory; local f = factory()", true},
+		{"both checked factories", "local factory = flag and batch.safeFactory or batch.otherFactory; local f = factory()", false},
 		{"record", "local f = (flag and {call=batch.run} or {call=batch.loose}).call", true},
 		{"record reversed", "local f = (flag and {call=batch.loose} or {call=batch.run}).call", true},
 		{"conditional assignment", "local f = batch.run; if flag then f = batch.loose end", true},
@@ -52,11 +59,13 @@ return use(false)`
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := fmt.Sprintf(program, tc.selection)
-			if tc.name == "checked first" {
+			if tc.name == "checked first" || tc.name == "selected factory" {
 				vm := lua.NewState()
 				defer vm.Close()
 				err := vm.DoString(`require = function()
-    return {run = function() return 1, nil end, loose = function() return nil, nil end}
+    local function run() return 1, nil end
+    local function loose() return nil, nil end
+    return {run = run, loose = loose, safeFactory = function() return run end, looseFactory = function() return loose end}
 end`)
 				if err != nil {
 					t.Fatal(err)
@@ -74,6 +83,42 @@ end`)
 				}
 			} else if len(errors) != 0 {
 				t.Fatalf("both alternatives guarantee the result: %v", errors)
+			}
+		})
+	}
+}
+
+func TestNestedCallableContracts(t *testing.T) {
+	plain := typ.Func().Returns(typ.NewOptional(typ.Number), typ.NewOptional(typ.String)).Build()
+	checked := plain.WithSpec(contract.NewSpec().WithEffects(effect.ErrorReturn{ValueIndex: 0, ErrorIndex: 1}))
+	for _, tc := range []struct {
+		name    string
+		factory func(*typ.Function) *typ.Function
+	}{
+		{"conditional return", func(result *typ.Function) *typ.Function {
+			return typ.Func().Returns(plain).Spec(contract.NewSpec().WithReturnCase(constraint.TrueCondition(), result)).Build()
+		}},
+		{"callback environment", func(result *typ.Function) *typ.Function {
+			callback := (&contract.CallbackSpec{}).WithEnvOverlay(map[string]typ.Type{"run": result})
+			return typ.Func().Param("callback", plain).Spec(contract.NewSpec().WithCallback(0, callback)).Build()
+		}},
+		{"recursive factory", func(result *typ.Function) *typ.Function {
+			spec := contract.NewSpec()
+			factory := typ.Func().Returns(plain).Spec(spec).Build()
+			spec.WithReturnCase(constraint.TrueCondition(), factory).WithDefaultReturn(result)
+			return factory
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := tc.factory(checked), tc.factory(plain)
+			if !typ.TypeEquals(a, b) {
+				t.Fatal("nested guarantees altered structural equality")
+			}
+			if typ.SameAlternative(a, b) || typ.SameAlternative(b, a) {
+				t.Fatal("distinct nested guarantees compared equal")
+			}
+			if !typ.SameAlternative(a, tc.factory(checked)) {
+				t.Fatal("equivalent nested guarantees compared unequal")
 			}
 		})
 	}
