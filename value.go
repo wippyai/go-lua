@@ -233,8 +233,9 @@ type LState struct {
 	reg             *registry
 	stack           callFrameStack
 	currentFrame    *callFrame
-	wrapped         bool
-	waitingOnResume bool // executing a child synchronously through resume
+	wrapped         bool          // current resume came through coroutine.wrap
+	waitingOnResume bool          // executing a child synchronously through resume
+	forwardedTo     *callFrameExt // Continuation waiting for this particular system yield.
 	uvcache         *Upvalue
 	mainLoop        func(*LState, *callFrame)
 	ctx             context.Context
