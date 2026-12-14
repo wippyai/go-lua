@@ -355,9 +355,10 @@ func (lengthChangeCodec) Decode(r Reader) (Label, error) {
 
 // Transform encoding tags
 const (
-	transformUnchanged    = 0
-	transformElementUnion = 1
-	transformToArray      = 2
+	transformUnchanged             = 0
+	transformElementUnion          = 1
+	transformToArray               = 2
+	transformContainerElementUnion = 3
 )
 
 func writeTransform(w Writer, t TypeTransform) error {
@@ -393,6 +394,16 @@ func readTransform(r Reader) (TypeTransform, error) {
 		return nil, err
 	}
 
+	// Before v15, unknown tags had no payload and meant Unchanged.
+	// Unversioned codec readers also use that layout. Consuming indices
+	// for tag 3 there would read into the length delta and next label.
+	if tag >= transformContainerElementUnion {
+		format, ok := r.(interface{ EffectEncodingVersion() byte })
+		if !ok || format.EffectEncodingVersion() < 15 {
+			return Unchanged{}, nil
+		}
+	}
+
 	switch tag {
 	case transformUnchanged:
 		return Unchanged{}, nil
@@ -403,6 +414,16 @@ func readTransform(r Reader) (TypeTransform, error) {
 		}
 
 		return ElementUnion{Source: ParamRef{Index: int(idx)}}, nil
+	case transformContainerElementUnion:
+		container, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		value, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		return ContainerElementUnion{Container: ParamRef{Index: int(container)}, Value: ParamRef{Index: int(value)}}, nil
 	case transformToArray:
 		idx, err := r.ReadInt32()
 		if err != nil {
@@ -411,7 +432,7 @@ func readTransform(r Reader) (TypeTransform, error) {
 
 		return ToArray{Element: ParamRef{Index: int(idx)}}, nil
 	default:
-		return Unchanged{}, nil
+		return nil, fmt.Errorf("unknown transform tag: %d", tag)
 	}
 }
 
