@@ -649,6 +649,58 @@ func (ps *packState) stringLengthSize(L *LState) int {
 	return size
 }
 
+// padding uses the byte offset in the entire string. X consumes the following
+// field descriptor for alignment, but never reads or writes its value.
+func (ps *packState) padding(L *LState, code byte, offset int) int {
+	if code == '!' {
+		ps.maxAlign = ps.getNum(L, maxIntSize())
+		if ps.maxAlign < 1 || ps.maxAlign > 16 {
+			L.RaiseError("integral size (%d) out of limits [1,16]", ps.maxAlign)
+		}
+		return 0
+	}
+	if code != 'X' && ps.maxAlign == 1 {
+		return 0
+	}
+
+	// Peek at an ordinary field's width without advancing its argument parser.
+	field := *ps
+	alignOnly := code == 'X'
+	if alignOnly {
+		if field.pos == len(field.fmt) {
+			L.RaiseError("invalid next option for option 'X'")
+		}
+		code = field.fmt[field.pos]
+		field.pos++
+	}
+	var width int
+	switch code {
+	case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
+		width, _ = field.integerField(L, code)
+	case 'f':
+		width = 4
+	case 'd', 'n':
+		width = 8
+	case 's':
+		width = field.stringLengthSize(L)
+	case 'x':
+		width = 1
+	default:
+		if alignOnly {
+			L.RaiseError("invalid next option for option 'X'")
+		}
+		return 0
+	}
+	if alignOnly {
+		ps.pos = field.pos
+	}
+	align := min(width, ps.maxAlign)
+	if align&(align-1) != 0 {
+		L.RaiseError("format asks for alignment not power of 2")
+	}
+	return (-offset) & (align - 1)
+}
+
 func strPack(L *LState) int {
 	fmtStr := L.CheckString(1)
 	ps := &packState{
@@ -666,6 +718,9 @@ func strPack(L *LState) int {
 		if !ok {
 			break
 		}
+		if n := ps.padding(L, c, len(buf)); n > 0 {
+			buf = append(buf, make([]byte, n)...)
+		}
 
 		switch c {
 		case '<':
@@ -674,8 +729,8 @@ func strPack(L *LState) int {
 			ps.byteOrder = binary.BigEndian
 		case '=':
 			ps.byteOrder = nativeByteOrder()
-		case '!':
-			ps.maxAlign = ps.getNum(L, maxIntSize())
+		case '!', 'X':
+			// Handled by padding.
 
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			buf = ps.packInteger(L, buf, c)
@@ -734,9 +789,6 @@ func strPack(L *LState) int {
 		case 'x':
 			buf = append(buf, 0)
 
-		case 'X':
-			// alignment only, handled by Xop
-
 		default:
 			L.RaiseError("invalid format option '%c'", c)
 		}
@@ -749,7 +801,14 @@ func strPack(L *LState) int {
 func strUnpack(L *LState) int {
 	fmtStr := L.CheckString(1)
 	data := L.CheckString(2)
-	pos := L.OptInt(3, 1) - 1
+	start := L.OptInt(3, 1)
+	if start < 0 {
+		start += len(data) + 1
+	}
+	pos := max(1, start) - 1
+	if pos > len(data) {
+		L.ArgError(3, "initial position out of string")
+	}
 
 	ps := &packState{
 		fmt:       fmtStr,
@@ -765,6 +824,11 @@ func strUnpack(L *LState) int {
 		if !ok {
 			break
 		}
+		pad := ps.padding(L, c, pos)
+		if pad > len(data)-pos {
+			L.RaiseError("data string too short")
+		}
+		pos += pad
 
 		switch c {
 		case '<':
@@ -773,8 +837,8 @@ func strUnpack(L *LState) int {
 			ps.byteOrder = binary.BigEndian
 		case '=':
 			ps.byteOrder = nativeByteOrder()
-		case '!':
-			ps.maxAlign = ps.getNum(L, maxIntSize())
+		case '!', 'X':
+			// Handled by padding.
 
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			pos = ps.unpackInteger(L, data, pos, c)
@@ -843,10 +907,10 @@ func strUnpack(L *LState) int {
 			results++
 
 		case 'x':
+			if pos == len(data) {
+				L.RaiseError("data string too short")
+			}
 			pos++
-
-		case 'X':
-			// alignment only
 
 		default:
 			L.RaiseError("invalid format option '%c'", c)
@@ -873,12 +937,13 @@ func strPacksize(L *LState) int {
 		if !ok {
 			break
 		}
+		size += ps.padding(L, c, size)
 
 		switch c {
 		case '<', '>', '=':
 			// endianness, no size
-		case '!':
-			ps.getNum(L, maxIntSize())
+		case '!', 'X':
+			// Handled by padding.
 		case 'b', 'B', 'h', 'H', 'l', 'L', 'j', 'J', 'T', 'i', 'I':
 			width, _ := ps.integerField(L, c)
 			size += width
@@ -890,8 +955,6 @@ func strPacksize(L *LState) int {
 			size += ps.getNum(L, 0)
 		case 'x':
 			size++
-		case 'X':
-			// alignment
 		case 'z', 's':
 			L.RaiseError("variable-length format")
 		default:
