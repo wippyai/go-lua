@@ -45,10 +45,10 @@ func defaultFormat(v any, f fmt.State, c rune) {
 	_, _ = fmt.Fprintf(f, format, v)
 }
 
-// IsIntegerValue checks if the runtime LNumber value has no fractional part.
+// IsIntegerValue reports whether v has an exact Lua integer representation.
 func IsIntegerValue(v LNumber) bool {
-	iv := int64(v)
-	return LNumber(iv) == v
+	_, ok := floatToInteger(v)
+	return ok
 }
 
 func isArrayKey(v LNumber) bool {

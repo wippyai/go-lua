@@ -19,6 +19,14 @@ func TestIsIntegerValue(t *testing.T) {
 		{1000, true},
 		{math.MaxInt32, true},
 		{math.MinInt32, true},
+		{-0x1p63, true},
+		{LNumber(math.Nextafter(-0x1p63, math.Inf(-1))), false},
+		{LNumber(math.Nextafter(0x1p63, 0)), true},
+		{0x1p63, false},
+		{LNumber(math.Nextafter(0x1p63, math.Inf(1))), false},
+		{LNumber(math.Inf(1)), false},
+		{LNumber(math.Inf(-1)), false},
+		{LNumber(math.NaN()), false},
 		{0.5, false},
 		{1.1, false},
 		{-0.5, false},
@@ -31,6 +39,27 @@ func TestIsIntegerValue(t *testing.T) {
 		if result != tt.expected {
 			t.Errorf("IsIntegerValue(%v) = %v, expected %v", tt.input, result, tt.expected)
 		}
+	}
+}
+
+func TestFloatAtIntegerUpperBound(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+
+	const outside = LNumber(0x1p63)
+	if LTypeInteger.Validate(L, outside) {
+		t.Error("integer type accepted 2^63")
+	}
+	L.SetGlobal("outside", outside)
+	L.SetGlobal("inside", LNumber(math.Nextafter(0x1p63, 0)))
+	L.SetGlobal("largest", LInteger(math.MaxInt64))
+	if err := L.DoString(`
+		assert(math.tointeger(outside) == nil)
+		assert(tostring(outside) == "9.223372036854776e+18")
+		assert(tostring(inside) == "9223372036854774784")
+		assert(tostring(largest) == "9223372036854775807")
+	`); err != nil {
+		t.Fatal(err)
 	}
 }
 
