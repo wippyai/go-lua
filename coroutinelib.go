@@ -47,18 +47,18 @@ func coSpawn(L *LState) int {
 }
 
 func coCreate(L *LState) int {
-	fn := L.CheckFunction(1)
+	frame := callFrame{LocalBase: 1, NRet: MultRet}
+	switch fn := L.Get(1).(type) {
+	case *LFunction:
+		frame.Fn = fn
+	case LGoFunc:
+		frame.GoFunc = fn
+	default:
+		L.TypeError(1, LTFunction)
+		return 0
+	}
 	newthread := L.NewThreadWithContext(L.ctx)
-	newthread.stack.Push(callFrame{
-		Fn:         fn,
-		Pc:         0,
-		Base:       0,
-		LocalBase:  1,
-		ReturnBase: 0,
-		NArgs:      0,
-		NRet:       MultRet,
-		TailCall:   0,
-	})
+	newthread.stack.Push(frame)
 	L.Push(newthread)
 	return 1
 }
