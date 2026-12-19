@@ -51,3 +51,19 @@ return { run = run }
 		t.Fatalf("run = %v, want function", run)
 	}
 }
+
+func TestCounterAcrossCallbacks(t *testing.T) {
+	result := checkWithin(t, `
+local function run(call)
+    local calls = 0
+    call(function() calls = calls + 1 end)
+    assert(calls == 1)
+    call(function() calls = calls + 1 end)
+    assert(calls == 2)
+end
+return {run = run}
+`)
+	if len(result.Session.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", result.Session.Diagnostics)
+	}
+}

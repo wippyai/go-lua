@@ -1497,24 +1497,3 @@ func TestKindMatches_LiteralUsesBaseKind(t *testing.T) {
 		t.Errorf("FilterByKind(50, number) = %s, want 50", got)
 	}
 }
-
-func TestIntersectLiteralSingletons(t *testing.T) {
-	for _, pair := range [][2]*typ.Literal{
-		{typ.True, typ.False},
-		{typ.LiteralString("push"), typ.LiteralString("cancel")},
-		{typ.LiteralInt(1), typ.LiteralInt(2)},
-		{typ.LiteralNumber(1.25), typ.LiteralNumber(1.5)},
-	} {
-		a, b := pair[0], pair[1]
-		if got := narrow.Intersect(a, b); got != typ.Never {
-			t.Errorf("%v & %v = %v, want never", a, b, got)
-		}
-		joined := typ.NewUnion(a, narrow.Intersect(b, a))
-		if !typ.TypeEquals(joined, a) {
-			t.Errorf("%v | (%v & %v) = %v, want %v", a, b, a, joined, a)
-		}
-		if got := narrow.Intersect(a, a); !typ.TypeEquals(got, a) {
-			t.Errorf("%v & %v = %v, want %v", a, a, got, a)
-		}
-	}
-}

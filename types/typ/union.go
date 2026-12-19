@@ -13,6 +13,7 @@ import (
 // Unions are normalized during construction:
 //   - Nested unions are flattened
 //   - Duplicate members are removed
+//   - A member absorbs intersections containing it (A | (A & B) = A)
 //   - Never members are dropped (Never is identity for union)
 //   - Any absorbs all other members (union with Any = Any)
 //   - Literals are subsumed by their base types (string | "foo" = string)
@@ -98,7 +99,7 @@ func NewUnion(members ...Type) Type {
 	}
 
 	// Deduplicate by hash + structural equality (collision-safe).
-	unique := deduplicateTypes(flat)
+	unique := uniqueMembers(flat, true)
 
 	// If nothing concrete remains, preserve Unknown (and Optional<Unknown> when nil present).
 	if len(unique) == 0 && hasUnknown {

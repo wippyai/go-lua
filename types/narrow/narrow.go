@@ -628,15 +628,6 @@ func Intersect(a, b typ.Type) typ.Type {
 		return b
 	}
 
-	// Distinct literals of the same primitive type are disjoint. Keeping
-	// false & true as a live branch lets loop joins feed the impossible
-	// branch back into progressively larger intersections.
-	if left, ok := a.(*typ.Literal); ok {
-		if right, ok := b.(*typ.Literal); ok && left.Base == right.Base {
-			return typ.Never
-		}
-	}
-
 	return typ.NewIntersection(a, b)
 }
 

@@ -374,3 +374,28 @@ func TestNewUnion_ArrayOrMapAbsorbsEmptyTable(t *testing.T) {
 		t.Fatalf("a record with required fields must not absorb {}: %v", got)
 	}
 }
+
+func TestUnionAbsorbsIntersection(t *testing.T) {
+	a := LiteralString("a")
+	b := LiteralString("b")
+	inter := NewIntersection(LiteralString("a"), b)
+	for _, member := range []Type{a, b} {
+		for _, got := range []Type{NewUnion(member, inter), NewUnion(inter, member)} {
+			if !SameAlternative(got, member) {
+				t.Fatalf("union of %v and %v = %v, want %v", member, inter, got, member)
+			}
+		}
+	}
+}
+
+func TestUnionAbsorptionChecksHashCollisions(t *testing.T) {
+	a, b := LiteralNumber(1.25), LiteralNumber(1.5)
+	if a.Hash() != b.Hash() {
+		t.Fatal("expected colliding numeric literal hashes")
+	}
+	inter := NewIntersection(a, String)
+	got := NewUnion(inter, b)
+	if got.Kind() != kind.Union {
+		t.Fatalf("unrelated alternative absorbed an intersection: %v", got)
+	}
+}
