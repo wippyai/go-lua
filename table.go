@@ -388,7 +388,7 @@ func (tb *LTable) rawSet(key, value LValue, checkKey bool) bool {
 			index := int(v) - 1
 			switch {
 			case index < len(tb.Array):
-				tb.Array[index] = value
+				tb.setArraySlot(index, value)
 				tb.forgetDeletedArrayKey(int(v))
 			case index == len(tb.Array) && tb.Array != nil && value != LNil && len(tb.Dict) == 0:
 				tb.Array = append(tb.Array, value)
@@ -404,7 +404,7 @@ func (tb *LTable) rawSet(key, value LValue, checkKey bool) bool {
 			index := iv - 1
 			switch {
 			case index < len(tb.Array):
-				tb.Array[index] = value
+				tb.setArraySlot(index, value)
 				tb.forgetDeletedArrayKey(iv)
 			case index == len(tb.Array) && tb.Array != nil && value != LNil && len(tb.Dict) == 0:
 				tb.Array = append(tb.Array, value)
@@ -434,6 +434,26 @@ func invalidTableKey(key LValue) string {
 	return ""
 }
 
+// setArraySlot stores a value in an existing slot of the array part. Clearing
+// the last slot ends the array part at the preceding value, so Len finds its
+// border in constant time for tables used as stacks or heaps.
+func (tb *LTable) setArraySlot(index int, value LValue) {
+	tb.Array[index] = value
+	if value == LNil && index == len(tb.Array)-1 {
+		tb.trimArrayTail()
+	}
+}
+
+// trimArrayTail releases the trailing nil slots. Every released slot was stored
+// once, so the cost is amortized over the writes that filled the array part.
+func (tb *LTable) trimArrayTail() {
+	end := len(tb.Array)
+	for end > 0 && tb.Array[end-1] == LNil {
+		end--
+	}
+	tb.Array = tb.Array[:end]
+}
+
 // RawSetInt sets a given LValue at a position `key` without the __newindex metamethod.
 func (tb *LTable) RawSetInt(key int, value LValue) bool {
 	if tb.Immutable {
@@ -445,7 +465,7 @@ func (tb *LTable) RawSetInt(key int, value LValue) bool {
 	index := key - 1
 	switch {
 	case index < len(tb.Array):
-		tb.Array[index] = value
+		tb.setArraySlot(index, value)
 		tb.forgetDeletedArrayKey(key)
 	case index == len(tb.Array) && tb.Array != nil && value != LNil && len(tb.Dict) == 0:
 		tb.Array = append(tb.Array, value)
