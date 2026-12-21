@@ -963,3 +963,14 @@ func TestJoinSnapshotUnionsJoinsSnapshotsOfOneIdentity(t *testing.T) {
 		t.Fatalf("snapshot of a = %v, want the join of both snapshots", snapshotA)
 	}
 }
+
+func TestFoldApproximationsKeepsAliasCycles(t *testing.T) {
+	a := &Alias{Name: "A"}
+	b := &Alias{Name: "B", Target: a}
+	for _, target := range []*Alias{a, b} {
+		a.Target = target
+		if got := FoldApproximations("X", a, func(Type) bool { return true }); got != a {
+			t.Fatal("an alias cycle introduced a recursion variable at the root")
+		}
+	}
+}
