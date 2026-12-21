@@ -810,6 +810,57 @@ func TestFoldApproximationsKeepsRootUnionMembers(t *testing.T) {
 	}
 }
 
+// An alias names its target, so an aliased member of the root union is as
+// unguarded as the member itself. Folding through it would produce
+// mu X. nil | Item | StateItem with Item = X and StateItem = X.
+func TestFoldApproximationsKeepsAliasedRootUnionMembers(t *testing.T) {
+	leaf := NewRecord().Field("leaf", String).Build()
+	root := NewUnion(Nil, NewAlias("Item", leaf), NewAlias("StateItem", leaf))
+
+	got := FoldApproximations("self", root, func(n Type) bool { return TypeEquals(n, leaf) })
+
+	if got != root {
+		t.Fatalf("fold = %v, want the input unchanged", got)
+	}
+}
+
+// A value of an intersection is a value of each member, so intersection
+// members at the top level are unguarded as well.
+func TestFoldApproximationsKeepsRootIntersectionMembers(t *testing.T) {
+	leaf := NewRecord().Field("leaf", String).Build()
+	extra := NewRecord().OptField("region", String).Build()
+	root := NewUnion(Nil, leaf, NewAlias("StateItem", NewIntersection(leaf, extra)))
+
+	got := FoldApproximations("self", root, func(n Type) bool { return TypeEquals(n, leaf) })
+
+	if got != root {
+		t.Fatalf("fold = %v, want the input unchanged", got)
+	}
+}
+
+func TestFoldApproximationsReplacesGuardedOccurrencesBehindRootAlias(t *testing.T) {
+	leaf := NewRecord().Field("leaf", String).Build()
+	approx := NewUnion(Nil, leaf)
+	owner := NewAlias("Node", NewRecord().OptField("next", approx).Field("leaf", String).Build())
+
+	got := FoldApproximations("self", owner, func(n Type) bool { return n == approx })
+
+	rec, ok := got.(*Recursive)
+	if !ok {
+		t.Fatalf("fold = %v, want a recursive type", got)
+	}
+	alias, ok := rec.Body.(*Alias)
+	if !ok || alias.Name != "Node" {
+		t.Fatalf("fold body = %v, want alias Node", rec.Body)
+	}
+	want := NewRecursive("self", func(self Type) Type {
+		return NewRecord().OptField("next", self).Field("leaf", String).Build()
+	})
+	if !TypeEquals(got, want) {
+		t.Fatalf("fold = %v, want %v", got, want)
+	}
+}
+
 func TestFoldApproximationsReturnsInputWithoutApproximations(t *testing.T) {
 	root := NewUnion(Nil, NewRecord().Field("leaf", String).Build())
 
