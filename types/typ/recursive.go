@@ -511,13 +511,15 @@ func IsRecursiveRef(t Type, rec *Recursive) bool {
 //
 // Only guarded occurrences are replaced. The root, and the members of a root
 // union or optional, are the unguarded top level of the body: replacing one of
-// them would produce mu X. X | ..., which is not contractive.
+// them would produce mu X. X | ..., which is not contractive. Intersection
+// members and alias targets at the top level stay there too: mu X. A | nil
+// with alias A = X, or mu X. (X & R) | nil, is the same non-contractive type.
 func FoldApproximations(name string, t Type, isApprox func(Type) bool) Type {
 	if t == nil {
 		return t
 	}
 	self := NewRecursivePlaceholder(name)
-	body := foldGuarded(t, self, isApprox)
+	body := foldGuarded(t, self, isApprox, make(map[*Alias]bool))
 	if body == t {
 		return t
 	}
@@ -526,32 +528,43 @@ func FoldApproximations(name string, t Type, isApprox func(Type) bool) Type {
 }
 
 // foldGuarded rewrites the guarded positions of top: it descends through the
-// unguarded union and optional structure and replaces approximations only
-// below a type constructor.
-func foldGuarded(top Type, self *Recursive, isApprox func(Type) bool) Type {
+// unguarded union, intersection, optional and alias structure and replaces
+// approximations only below a type constructor.
+func foldGuarded(top Type, self *Recursive, isApprox func(Type) bool, visiting map[*Alias]bool) Type {
 	switch tt := unwrapTransparentWrappers(top).(type) {
 	case *Union:
-		var members []Type
-		for i, m := range tt.Members {
-			folded := foldGuarded(m, self, isApprox)
-			if folded != m && members == nil {
-				members = make([]Type, len(tt.Members))
-				copy(members, tt.Members[:i])
-			}
-			if members != nil {
-				members[i] = folded
-			}
+		if members := foldGuardedMembers(tt.Members, self, isApprox, visiting); members != nil {
+			return NewUnion(members...)
 		}
-		if members == nil {
-			return top
+		return top
+	case *Intersection:
+		// A value of an intersection is a value of each member, so the
+		// members stay at the intersection's level of the body.
+		if members := foldGuardedMembers(tt.Members, self, isApprox, visiting); members != nil {
+			return NewIntersection(members...)
 		}
-		return NewUnion(members...)
+		return top
 	case *Optional:
-		inner := foldGuarded(tt.Inner, self, isApprox)
+		inner := foldGuarded(tt.Inner, self, isApprox, visiting)
 		if inner == tt.Inner {
 			return top
 		}
 		return NewOptional(inner)
+	case *Alias:
+		// An alias names its target without constructing a value, so the
+		// target stays at the alias's level of the body.
+		// Alias targets can point back to an alias on this path. Leave
+		// that edge intact without skipping shared aliases in other branches.
+		if tt.Target == nil || visiting[tt] {
+			return top
+		}
+		visiting[tt] = true
+		target := foldGuarded(tt.Target, self, isApprox, visiting)
+		delete(visiting, tt)
+		if target == tt.Target {
+			return top
+		}
+		return NewAlias(tt.Name, target)
 	}
 	return Rewrite(top, func(node Type) (Type, bool) {
 		if node == top {
@@ -562,4 +575,21 @@ func foldGuarded(top Type, self *Recursive, isApprox func(Type) bool) Type {
 		}
 		return nil, false
 	})
+}
+
+// foldGuardedMembers folds each member at the level of its union or
+// intersection and returns nil when no member changes.
+func foldGuardedMembers(in []Type, self *Recursive, isApprox func(Type) bool, visiting map[*Alias]bool) []Type {
+	var members []Type
+	for i, m := range in {
+		folded := foldGuarded(m, self, isApprox, visiting)
+		if folded != m && members == nil {
+			members = make([]Type, len(in))
+			copy(members, in[:i])
+		}
+		if members != nil {
+			members[i] = folded
+		}
+	}
+	return members
 }
