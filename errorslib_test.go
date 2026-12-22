@@ -1,6 +1,7 @@
 package lua
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -776,5 +777,123 @@ func TestErrorsLib_DetailsArrayRoundTrip(t *testing.T) {
 	want := []any{"root", true, int64(7), []any{"nested"}, map[string]any{"ids": []any{int64(3), int64(5)}}}
 	if got := luaToGoValue(goToLuaValue(L, want)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("round-trip details = %#v, want %#v", got, want)
+	}
+}
+
+func TestErrorsLib_FormatPlainAndNested(t *testing.T) {
+	L := setupErrorsTest(t)
+	defer L.Close()
+
+	if err := L.DoString(`
+		local plain = errors.new("boom")
+		assert(plain:format() == "boom", "plain format mismatch: " .. tostring(plain:format()))
+		assert(plain:message() == "boom", "plain message mismatch")
+		assert(tostring(plain) == "boom", "plain tostring mismatch")
+
+		base_err = errors.new({
+			message = "record missing",
+			kind = errors.NOT_FOUND,
+			retryable = true,
+			details = {id = 42, tags = {"a", "b"}}
+		})
+		assert(base_err:format() == "record missing", "structured plain format mismatch")
+
+		inner_err = errors.wrap(base_err, "load user")
+		local skipped = errors.wrap(inner_err, "")
+		outer_err = errors.wrap(skipped, "handle request")
+
+		assert(inner_err:format() == "load user: record missing", "inner format mismatch: " .. tostring(inner_err:format()))
+		assert(skipped:format() == "load user: record missing", "empty wrap should not add separator: " .. tostring(skipped:format()))
+		assert(outer_err:format() == "handle request: load user: record missing", "outer format mismatch: " .. tostring(outer_err:format()))
+
+		-- Existing metadata and message()/tostring()/stack() stay unchanged.
+		assert(inner_err:message() == "record missing", "inner message mismatch: " .. tostring(inner_err:message()))
+		assert(tostring(inner_err) == "record missing", "inner tostring mismatch: " .. tostring(inner_err))
+		assert(outer_err:message() == "load user: record missing", "outer message mismatch: " .. tostring(outer_err:message()))
+		assert(tostring(outer_err) == "load user: record missing", "outer tostring mismatch: " .. tostring(outer_err))
+		assert(outer_err:kind() == errors.NOT_FOUND, "kind should be preserved")
+		assert(outer_err:retryable() == true, "retryable should be preserved")
+		local d = outer_err:details()
+		assert(d ~= nil and math.floor(d.id) == 42, "details.id should be preserved")
+		assert(#d.tags == 2 and d.tags[1] == "a" and d.tags[2] == "b", "details.tags should be preserved")
+		local s = outer_err:stack()
+		assert(type(s) == "string" and s ~= "", "stack() should remain populated")
+	`); err != nil {
+		t.Fatalf("test failed: %v", err)
+	}
+
+	baseErr, ok := L.GetGlobal("base_err").(*Error)
+	if !ok {
+		t.Fatalf("expected *Error for base_err")
+	}
+	innerErr, ok := L.GetGlobal("inner_err").(*Error)
+	if !ok {
+		t.Fatalf("expected *Error for inner_err")
+	}
+	outerErr, ok := L.GetGlobal("outer_err").(*Error)
+	if !ok {
+		t.Fatalf("expected *Error for outer_err")
+	}
+
+	if outerErr.Error() != "handle request: load user: record missing" {
+		t.Fatalf("outerErr.Error() = %q", outerErr.Error())
+	}
+	if !errors.Is(outerErr, innerErr) {
+		t.Fatal("errors.Is(outerErr, innerErr) = false, want true")
+	}
+	if !errors.Is(outerErr, baseErr) {
+		t.Fatal("errors.Is(outerErr, baseErr) = false, want true")
+	}
+	if GetError(outerErr) != outerErr {
+		t.Fatal("GetError(outerErr) did not return outerErr")
+	}
+}
+
+func TestErrorsLib_FormatRepeatedAndSpecialForms(t *testing.T) {
+	L := setupErrorsTest(t)
+	defer L.Close()
+
+	if err := L.DoString(`
+		local base = errors.new("timeout")
+		local w1 = errors.wrap(base, "retry")
+		local w2 = errors.wrap(w1, "retry")
+		local w3 = errors.wrap(w2, "fetch")
+		assert(w3:format() == "fetch: retry: retry: timeout", "repeated format mismatch: " .. tostring(w3:format()))
+
+		-- Wrap a plain string error.
+		local ws = errors.wrap("disk full", "write file")
+		assert(ws:format() == "write file: disk full", "wrapped string format mismatch: " .. tostring(ws:format()))
+
+		-- Wrap with an Error value as context argument.
+		local ctxErr = errors.new("upstream failed")
+		local we = errors.wrap(ws, ctxErr)
+		assert(we:format() == "upstream failed: write file: disk full", "wrapped Error context format mismatch: " .. tostring(we:format()))
+
+		-- Empty outer wrapper does not prepend separator.
+		local emptyOuter = errors.wrap(we, "")
+		assert(emptyOuter:format() == "upstream failed: write file: disk full", "empty outer wrap format mismatch")
+
+		-- Non-error receiver returns empty string, matching message() and stack().
+		assert(we.format("not an error") == "", "non-error receiver should return empty string")
+	`); err != nil {
+		t.Fatalf("test failed: %v", err)
+	}
+}
+
+func TestErrorsLib_FormatCycleSafe(t *testing.T) {
+	L := setupErrorsTest(t)
+	defer L.Close()
+
+	e1 := NewError("loop").WithContext("inner")
+	e2 := WrapError(e1, "outer")
+	e1.Err = e2
+	SetErrorMetatable(L, e2)
+	L.SetGlobal("cyclic_err", e2)
+
+	if err := L.DoString(`
+		local formatted = cyclic_err:format()
+		assert(formatted == "outer: inner: loop", "cyclic format mismatch: " .. tostring(formatted))
+	`); err != nil {
+		t.Fatalf("test failed: %v", err)
 	}
 }

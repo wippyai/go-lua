@@ -126,6 +126,19 @@ func init() {
 `ConfigureErrorMetadataExtractor` is one-time (subsequent calls are ignored).
 For one-off calls, use `WrapErrorWithMetadata(err, context, extractor)` instead of changing global process state.
 
+### Contextual Error Formatting
+
+Use `err:format()` to include every wrapper in the message, just as Go’s `(*lua.Error).Error()` does. This leaves `err:message()`, `tostring(err)`, the stack, and typed metadata unchanged. Go callers can still inspect the cause with `errors.Unwrap`, `errors.Is`, and `errors.As`.
+
+```lua
+local base = errors.new({message = "record missing", kind = errors.NOT_FOUND})
+local inner = errors.wrap(base, "load user")
+local outer = errors.wrap(inner, "handle request")
+
+local full = outer:format()   -- "handle request: load user: record missing"
+local plain = base:format()   -- "record missing"
+```
+
 ## Type Checking
 
 ```go

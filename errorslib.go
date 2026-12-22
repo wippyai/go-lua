@@ -62,6 +62,7 @@ func buildErrorMetatable() *LTable {
 		methods.RawSetString("details", LGoFunc(errorDetails))
 		methods.RawSetString("message", LGoFunc(errorMessage))
 		methods.RawSetString("stack", LGoFunc(errorStack))
+		methods.RawSetString("format", LGoFunc(errorFormat))
 		methods.Immutable = true
 
 		mt.RawSetString("__index", methods)
@@ -214,6 +215,17 @@ func errorStack(L *LState) int {
 		return 1
 	}
 	L.Push(LString(e.Stack()))
+	return 1
+}
+
+// errorFormat implements err:format() method
+func errorFormat(L *LState) int {
+	e, ok := L.Get(1).(*Error)
+	if !ok {
+		L.Push(LString(""))
+		return 1
+	}
+	L.Push(LString(e.Error()))
 	return 1
 }
 
