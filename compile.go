@@ -389,7 +389,7 @@ type varNamePool struct {
 }
 
 func newVarNamePool(offset int) *varNamePool {
-	return &varNamePool{make([]string, 0, 16), offset}
+	return &varNamePool{[]string{}, offset}
 }
 
 func (vp *varNamePool) Names() []string {
@@ -1493,13 +1493,7 @@ func compileFunctionExpr(context *funcContext, funcexpr *ast.FunctionExpr, ec *e
 
 	context.Proto.DbgUpvalues = context.Upvalues.Names()
 	context.Proto.NumUpvalues = uint8(len(context.Proto.DbgUpvalues))
-	for _, clv := range context.Proto.Constants {
-		sv := ""
-		if slv, ok := clv.(LString); ok {
-			sv = string(slv)
-		}
-		context.Proto.stringConstants = append(context.Proto.stringConstants, sv)
-	}
+	context.Proto.RebuildStringConstants()
 } // }}}
 
 func compileTableExpr(context *funcContext, reg int, ex *ast.TableExpr, ec *expcontext) { // {{{
