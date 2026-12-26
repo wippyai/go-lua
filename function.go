@@ -93,24 +93,15 @@ func UpvalueIndex(i int) int {
 /* FunctionProto {{{ */
 
 func newFunctionProto(name string) *FunctionProto {
+	// Code, positions and upvalues are installed at finalization. Grow
+	// optional metadata only when the function actually uses it.
 	return &FunctionProto{
 		SourceName:         name,
-		LineDefined:        0,
-		LastLineDefined:    0,
-		NumUpvalues:        0,
-		NumParameters:      0,
-		IsVarArg:           0,
 		NumUsedRegisters:   2,
-		Code:               make([]uint32, 0, 128),
-		Constants:          make([]LValue, 0, 32),
-		FunctionPrototypes: make([]*FunctionProto, 0, 16),
-
-		DbgSourcePositions: make([]int, 0, 128),
-		DbgLocals:          make([]*DbgLocalInfo, 0, 16),
-		DbgCalls:           make([]DbgCall, 0, 128),
-		DbgUpvalues:        make([]string, 0, 16),
-
-		stringConstants: make([]string, 0, 32),
+		Constants:          []LValue{},
+		FunctionPrototypes: []*FunctionProto{},
+		DbgLocals:          []*DbgLocalInfo{},
+		DbgCalls:           []DbgCall{},
 	}
 }
 
