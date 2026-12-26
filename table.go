@@ -6,7 +6,10 @@ import (
 )
 
 const defaultArrayCap = 32
-const defaultHashCap = 32
+
+// Unsized tables start small. Explicit CreateTable hints still take precedence.
+const defaultHashCap = 8
+const initialArrayCap = 8
 const maxArrayGap = defaultArrayCap
 
 // iterationPointerKey is only a map key, never a Lua value. It lets deleted
