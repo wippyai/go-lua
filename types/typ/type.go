@@ -136,8 +136,9 @@ func (selfType) Equals(o Type) bool { return o.Kind() == kind.Self }
 
 // LuaError is the runtime error value: what errors.new, errors.wrap and host
 // modules return, and what the `error` and `Error` type names denote. Its
-// methods mirror the runtime: retryable is nil when unspecified and details
-// is nil when empty. The value also converts to a string through its
+// methods mirror the runtime: retryable is nil when unspecified, details
+// is nil when empty, and format returns the full Go-style contextual error
+// text (matching Error()). The value also converts to a string through its
 // __tostring and __concat metamethods.
 var LuaError Type = NewInterface("Error", []Method{
 	{Name: "kind", Type: Func().Param("self", Self).Returns(String).Build()},
@@ -145,4 +146,5 @@ var LuaError Type = NewInterface("Error", []Method{
 	{Name: "details", Type: Func().Param("self", Self).Returns(NewOptional(NewMap(String, Any))).Build()},
 	{Name: "message", Type: Func().Param("self", Self).Returns(String).Build()},
 	{Name: "stack", Type: Func().Param("self", Self).Returns(String).Build()},
+	{Name: "format", Type: Func().Param("self", Self).Returns(String).Build()},
 })

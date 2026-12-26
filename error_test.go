@@ -2,6 +2,7 @@ package lua
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -954,4 +955,68 @@ func TestApiError_UnwrapsCause(t *testing.T) {
 	if err := newApiErrorE(ApiErrorFile, cause); !errors.Is(err, cause) {
 		t.Errorf("cause is not reachable from %v", err)
 	}
+}
+
+func TestError_NestedWrapFormattingAndCause(t *testing.T) {
+	t.Run("nested wrappers preserve Go Error formatting, metadata, and cause chain", func(t *testing.T) {
+		root := errors.New("db row missing")
+		base := WrapError(root, "").
+			WithKind(NotFound).
+			WithRetryable(false).
+			WithDetails(map[string]any{"table": "users", "id": 7})
+		inner := WrapError(base, "load user")
+		skipped := WrapError(inner, "")
+		outer := WrapError(skipped, "handle request")
+
+		if got := outer.Error(); got != "handle request: load user: db row missing" {
+			t.Fatalf("outer.Error() = %q, want %q", got, "handle request: load user: db row missing")
+		}
+		if got := outer.String(); got != "load user: db row missing" {
+			t.Fatalf("outer.String() = %q, want %q", got, "load user: db row missing")
+		}
+		if got := inner.Error(); got != "load user: db row missing" {
+			t.Fatalf("inner.Error() = %q, want %q", got, "load user: db row missing")
+		}
+		if got := inner.String(); got != "db row missing" {
+			t.Fatalf("inner.String() = %q, want %q", got, "db row missing")
+		}
+
+		// Metadata preserved.
+		if outer.Kind() != NotFound {
+			t.Fatalf("Kind() = %v, want %v", outer.Kind(), NotFound)
+		}
+		if outer.Retryable() != TernaryFalse {
+			t.Fatalf("Retryable() = %v, want %v", outer.Retryable(), TernaryFalse)
+		}
+		if outer.Details()["table"] != "users" || outer.Details()["id"] != 7 {
+			t.Fatalf("Details() = %v, want table=users id=7", outer.Details())
+		}
+
+		// Structured cause inspection preserved.
+		if !errors.Is(outer, root) {
+			t.Fatal("errors.Is(outer, root) = false, want true")
+		}
+		if !errors.Is(outer, base) {
+			t.Fatal("errors.Is(outer, base) = false, want true")
+		}
+		if got := errors.Unwrap(outer); got != skipped {
+			t.Fatalf("errors.Unwrap(outer) = %v, want skipped", got)
+		}
+		if got := GetError(outer); got != outer {
+			t.Fatalf("GetError(outer) = %v, want outer", got)
+		}
+	})
+
+	t.Run("repeated contexts and intermediate go wrapper", func(t *testing.T) {
+		inner := WrapError(errors.New("eof"), "retry")
+		mid := fmt.Errorf("stream: %w", inner)
+		outer := WrapError(mid, "retry")
+
+		if got := outer.Error(); got != "retry: stream: retry: eof" {
+			t.Fatalf("outer.Error() = %q, want %q", got, "retry: stream: retry: eof")
+		}
+		if !errors.Is(outer, inner) {
+			t.Fatal("errors.Is(outer, inner) = false, want true")
+		}
+	})
 }
