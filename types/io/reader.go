@@ -247,8 +247,7 @@ func (r *typeReader) readType() typ.Type {
 
 		fb.Returns(returns...)
 
-		eff := r.readEffectRow()
-		fb.Effects(eff)
+		fb.Effects(r.readFunctionEffects())
 
 		if r.readBool() {
 			spec := r.readContractSpec()
@@ -788,6 +787,27 @@ func (r *typeReader) readReturnSpec() *contract.ReturnSpec {
 	return rs
 }
 
+func (r *typeReader) readFunctionEffects() typ.EffectInfo {
+	if r.version < functionEffectPresenceVersion {
+		row := r.readEffectRow()
+		// These formats used identical bytes for absent and explicit pure
+		// declarations. An empty row cannot establish purity on import.
+		if row.Pure() {
+			return nil
+		}
+		return row
+	}
+	switch r.readByte() {
+	case 0:
+		return nil
+	case 1:
+		return r.readEffectRow()
+	default:
+		r.err = ErrCorruptedData
+		return nil
+	}
+}
+
 func (r *typeReader) readEffectRow() effect.Row {
 	count := r.readUint32()
 	if !r.checkSliceLen(count) {
@@ -803,8 +823,11 @@ func (r *typeReader) readEffectRow() effect.Row {
 	}
 
 	var tail *effect.Var
-	if r.readBool() {
+	marker := r.readByte()
+	if marker == 1 {
 		tail = &effect.Var{Name: r.readString()}
+	} else if marker != 0 && r.version >= functionEffectPresenceVersion {
+		r.err = ErrCorruptedData
 	}
 
 	return effect.Row{Labels: labels, Tail: tail}
@@ -813,20 +836,33 @@ func (r *typeReader) readEffectRow() effect.Row {
 func (r *typeReader) readEffectLabel() effect.Label {
 	key := r.readString()
 	if key == "" {
+		if r.version >= functionEffectPresenceVersion && r.err == nil {
+			r.err = ErrCorruptedData
+		}
 		return nil
 	}
-
 	codec, ok := effect.Lookup(key)
 	if !ok {
+		if r.version >= functionEffectPresenceVersion && r.err == nil {
+			r.err = ErrCorruptedData
+		}
 		return nil
 	}
 
-	label, _ := codec.Decode(&readerAdapter{r})
-
+	label, err := codec.Decode(&readerAdapter{r})
+	if r.version >= functionEffectPresenceVersion && r.err == nil {
+		if err != nil {
+			r.err = err
+		} else if label == nil {
+			r.err = ErrCorruptedData
+		}
+	}
 	return label
 }
 
 type readerAdapter struct{ r *typeReader }
+
+func (a *readerAdapter) EffectEncodingVersion() byte { return a.r.version }
 
 func (a *readerAdapter) ReadByte() (byte, error) {
 	return a.r.readByte(), a.r.err
