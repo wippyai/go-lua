@@ -25,13 +25,14 @@ var (
 // Dump serializes a FunctionProto to bytes.
 func Dump(proto *lua.FunctionProto) ([]byte, error) {
 	var buf bytes.Buffer
-	w := &writer{w: &buf}
+	w := &writer{w: &buf, root: proto}
 
 	// Header
 	w.writeUint32(headerMagic)
 	w.writeByte(version)
 
-	// Write the proto
+	// Undump propagates a nonempty root manifest to every descendant.
+	// Without one, preserve each prototype's own manifest.
 	if err := w.writeProto(proto); err != nil {
 		return nil, err
 	}
@@ -81,8 +82,9 @@ func rebuildStringConstants(p *lua.FunctionProto) {
 }
 
 type writer struct {
-	w   io.Writer
-	err error
+	root *lua.FunctionProto
+	w    io.Writer
+	err  error
 }
 
 func (w *writer) writeByte(b byte) {
@@ -179,10 +181,13 @@ func (w *writer) writeProto(p *lua.FunctionProto) error {
 		w.writeString(uv)
 	}
 
-	// TypeInfo (only for root proto)
-	w.writeUint32(uint32(len(p.TypeInfo)))
-	if len(p.TypeInfo) > 0 {
-		_, w.err = w.w.Write(p.TypeInfo)
+	typeInfo := p.TypeInfo
+	if p != w.root && len(w.root.TypeInfo) > 0 {
+		typeInfo = nil
+	}
+	w.writeUint32(uint32(len(typeInfo)))
+	if len(typeInfo) > 0 {
+		_, w.err = w.w.Write(typeInfo)
 	}
 
 	return w.err

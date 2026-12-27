@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -273,6 +274,34 @@ func TestDumpUndumpWithTypeInfo(t *testing.T) {
 	}
 }
 
+func TestDumpWritesTypeInfoOnce(t *testing.T) {
+	L := lua.NewState()
+	defer L.Close()
+	fn, err := L.LoadString(`return function() return function() return 1 end end`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typeInfo := []byte("the module manifest every function shares")
+	fn.Proto.SetTypeInfo(typeInfo)
+	data, err := Dump(fn.Proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := bytes.Count(data, typeInfo); count != 1 {
+		t.Errorf("type info is written %d times, want once", count)
+	}
+	loaded, err := Undump(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := loaded.FunctionPrototypes[0].FunctionPrototypes[0]
+	for _, proto := range []*lua.FunctionProto{loaded, loaded.FunctionPrototypes[0], inner} {
+		if !bytes.Equal(proto.GetTypeInfo(), typeInfo) {
+			t.Errorf("function at line %d loads type info %q", proto.LineDefined, proto.GetTypeInfo())
+		}
+	}
+}
+
 func TestDumpUndumpWithoutTypeInfo(t *testing.T) {
 	L := lua.NewState()
 	defer L.Close()
@@ -337,4 +366,27 @@ func BenchmarkCompileVsUndump(b *testing.B) {
 			_, _ = Undump(data)
 		}
 	})
+}
+
+func TestDumpPreservesNestedTypeInfoWithoutRootManifest(t *testing.T) {
+	L := lua.NewState()
+	defer L.Close()
+	fn, err := L.LoadString(`return function() return function() return 1 end end`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := []byte("nested manifest")
+	fn.Proto.FunctionPrototypes[0].SetTypeInfo(info)
+	data, err := Dump(fn.Proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := Undump(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := root.FunctionPrototypes[0]
+	if len(root.TypeInfo) != 0 || !bytes.Equal(child.TypeInfo, info) || !bytes.Equal(child.FunctionPrototypes[0].TypeInfo, info) {
+		t.Fatal("nested type info changed during bytecode round trip")
+	}
 }
