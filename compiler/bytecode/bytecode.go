@@ -31,8 +31,9 @@ func Dump(proto *lua.FunctionProto) ([]byte, error) {
 	w.writeUint32(headerMagic)
 	w.writeByte(version)
 
-	// Write the proto
-	if err := w.writeProto(proto); err != nil {
+	// Every function of a module shares the root type info, which Undump
+	// propagates, so only the root function carries it.
+	if err := w.writeProto(proto, proto.TypeInfo); err != nil {
 		return nil, err
 	}
 
@@ -121,7 +122,7 @@ func (w *writer) writeString(s string) {
 	}
 }
 
-func (w *writer) writeProto(p *lua.FunctionProto) error {
+func (w *writer) writeProto(p *lua.FunctionProto, typeInfo []byte) error {
 	if w.err != nil {
 		return w.err
 	}
@@ -150,7 +151,7 @@ func (w *writer) writeProto(p *lua.FunctionProto) error {
 	// Nested protos
 	w.writeUint32(uint32(len(p.FunctionPrototypes)))
 	for _, np := range p.FunctionPrototypes {
-		if err := w.writeProto(np); err != nil {
+		if err := w.writeProto(np, nil); err != nil {
 			return err
 		}
 	}
@@ -179,10 +180,9 @@ func (w *writer) writeProto(p *lua.FunctionProto) error {
 		w.writeString(uv)
 	}
 
-	// TypeInfo (only for root proto)
-	w.writeUint32(uint32(len(p.TypeInfo)))
-	if len(p.TypeInfo) > 0 {
-		_, w.err = w.w.Write(p.TypeInfo)
+	w.writeUint32(uint32(len(typeInfo)))
+	if len(typeInfo) > 0 {
+		_, w.err = w.w.Write(typeInfo)
 	}
 
 	return w.err

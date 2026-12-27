@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -269,6 +270,34 @@ func TestDumpUndumpWithTypeInfo(t *testing.T) {
 	for i, b := range loadedTypeInfo {
 		if b != typeInfo[i] {
 			t.Errorf("TypeInfo[%d] mismatch: got %d, want %d", i, b, typeInfo[i])
+		}
+	}
+}
+
+func TestDumpWritesTypeInfoOnce(t *testing.T) {
+	L := lua.NewState()
+	defer L.Close()
+	fn, err := L.LoadString(`return function() return function() return 1 end end`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typeInfo := []byte("the module manifest every function shares")
+	fn.Proto.SetTypeInfo(typeInfo)
+	data, err := Dump(fn.Proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := bytes.Count(data, typeInfo); count != 1 {
+		t.Errorf("type info is written %d times, want once", count)
+	}
+	loaded, err := Undump(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := loaded.FunctionPrototypes[0].FunctionPrototypes[0]
+	for _, proto := range []*lua.FunctionProto{loaded, loaded.FunctionPrototypes[0], inner} {
+		if !bytes.Equal(proto.GetTypeInfo(), typeInfo) {
+			t.Errorf("function at line %d loads type info %q", proto.LineDefined, proto.GetTypeInfo())
 		}
 	}
 }
