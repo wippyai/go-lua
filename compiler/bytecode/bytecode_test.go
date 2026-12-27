@@ -367,3 +367,26 @@ func BenchmarkCompileVsUndump(b *testing.B) {
 		}
 	})
 }
+
+func TestDumpPreservesNestedTypeInfoWithoutRootManifest(t *testing.T) {
+	L := lua.NewState()
+	defer L.Close()
+	fn, err := L.LoadString(`return function() return function() return 1 end end`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := []byte("nested manifest")
+	fn.Proto.FunctionPrototypes[0].SetTypeInfo(info)
+	data, err := Dump(fn.Proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := Undump(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := root.FunctionPrototypes[0]
+	if len(root.TypeInfo) != 0 || !bytes.Equal(child.TypeInfo, info) || !bytes.Equal(child.FunctionPrototypes[0].TypeInfo, info) {
+		t.Fatal("nested type info changed during bytecode round trip")
+	}
+}

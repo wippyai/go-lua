@@ -25,15 +25,15 @@ var (
 // Dump serializes a FunctionProto to bytes.
 func Dump(proto *lua.FunctionProto) ([]byte, error) {
 	var buf bytes.Buffer
-	w := &writer{w: &buf}
+	w := &writer{w: &buf, root: proto}
 
 	// Header
 	w.writeUint32(headerMagic)
 	w.writeByte(version)
 
-	// Every function of a module shares the root type info, which Undump
-	// propagates, so only the root function carries it.
-	if err := w.writeProto(proto, proto.TypeInfo); err != nil {
+	// Undump propagates a nonempty root manifest to every descendant.
+	// Without one, preserve each prototype's own manifest.
+	if err := w.writeProto(proto); err != nil {
 		return nil, err
 	}
 
@@ -82,8 +82,9 @@ func rebuildStringConstants(p *lua.FunctionProto) {
 }
 
 type writer struct {
-	w   io.Writer
-	err error
+	root *lua.FunctionProto
+	w    io.Writer
+	err  error
 }
 
 func (w *writer) writeByte(b byte) {
@@ -122,7 +123,7 @@ func (w *writer) writeString(s string) {
 	}
 }
 
-func (w *writer) writeProto(p *lua.FunctionProto, typeInfo []byte) error {
+func (w *writer) writeProto(p *lua.FunctionProto) error {
 	if w.err != nil {
 		return w.err
 	}
@@ -151,7 +152,7 @@ func (w *writer) writeProto(p *lua.FunctionProto, typeInfo []byte) error {
 	// Nested protos
 	w.writeUint32(uint32(len(p.FunctionPrototypes)))
 	for _, np := range p.FunctionPrototypes {
-		if err := w.writeProto(np, nil); err != nil {
+		if err := w.writeProto(np); err != nil {
 			return err
 		}
 	}
@@ -180,6 +181,10 @@ func (w *writer) writeProto(p *lua.FunctionProto, typeInfo []byte) error {
 		w.writeString(uv)
 	}
 
+	typeInfo := p.TypeInfo
+	if p != w.root && len(w.root.TypeInfo) > 0 {
+		typeInfo = nil
+	}
 	w.writeUint32(uint32(len(typeInfo)))
 	if len(typeInfo) > 0 {
 		_, w.err = w.w.Write(typeInfo)
