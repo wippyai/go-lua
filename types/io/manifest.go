@@ -857,7 +857,8 @@ func (m *Manifest) encodeVersion(version byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// DecodeManifest deserializes binary to manifest.
+// DecodeManifest deserializes a manifest. As in Decode, ambiguous empty
+// function effect rows from v13 and v14 have nil Effects.
 func DecodeManifest(data []byte) (*Manifest, error) {
 	r := &manifestReader{typeReader: &typeReader{r: bytes.NewReader(data)}}
 
@@ -866,7 +867,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	}
 
 	version := r.readByte()
-	if version != manifestVersion && version != 13 {
+	if version < 13 || version > functionEffectPresenceVersion {
 		return nil, ErrVersionMismatch
 	}
 	r.version = version
