@@ -46,6 +46,26 @@ func (ls *LState) CheckInt64(n int) int64 {
 // when they have an exact integer value.
 func checkInteger(L *LState, arg int) LInteger {
 	value := L.Get(arg)
+	if n, ok := value.(LInteger); ok {
+		return n
+	}
+	return convertIntegerArg(L, arg, value)
+}
+
+// optInteger applies the same conversion to a supplied argument and only
+// uses the default when the argument is absent or nil.
+func optInteger(L *LState, arg int, fallback int64) int64 {
+	value := L.Get(arg)
+	if value == LNil {
+		return fallback
+	}
+	if n, ok := value.(LInteger); ok {
+		return int64(n)
+	}
+	return int64(convertIntegerArg(L, arg, value))
+}
+
+func convertIntegerArg(L *LState, arg int, value LValue) LInteger {
 	if n, ok := exactInteger(value); ok {
 		return n
 	}

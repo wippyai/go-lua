@@ -340,8 +340,8 @@ func mathType(L *LState) int {
 }
 
 func mathUlt(L *LState) int {
-	m := uint64(L.CheckInt64(1))
-	n := uint64(L.CheckInt64(2))
+	m := uint64(checkInteger(L, 1))
+	n := uint64(checkInteger(L, 2))
 	L.Push(LBool(m < n))
 	return 1
 }
