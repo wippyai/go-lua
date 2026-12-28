@@ -77,6 +77,16 @@ func AnalyzeTableMutation(graphs []*Graph, sym basecfg.SymbolID, export *Graph) 
 			if info == nil {
 				return
 			}
+			// Generic for calls the generator with its state and control value.
+			// A callable table can also receive itself through __call.
+			if !out.Escaped {
+				for _, input := range info.IterExprs[:min(3, len(info.IterExprs))] {
+					if ExprHoldsSymbol(input, bindings, aliases) {
+						out.Escaped = true
+						break
+					}
+				}
+			}
 			info.EachTargetSource(func(_ int, target AssignTarget, source ast.Expr) {
 				switch target.Kind {
 				case TargetIdent:
